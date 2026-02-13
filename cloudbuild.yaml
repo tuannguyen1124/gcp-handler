@@ -1,23 +1,11 @@
 steps:
-  # 1. Build Docker image
-  - name: "gcr.io/cloud-builders/docker"
+  - name: "gcr.io/kaniko-project/executor"
     args:
-      [
-        "build",
-        "-t",
-        "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service",
-        ".",
-      ]
+      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:latest
+      - --dockerfile=Dockerfile
+      - --cache=true
+      - --cache-ttl=24h
 
-  # 2. Push image lên Registry
-  - name: "gcr.io/cloud-builders/docker"
-    args:
-      [
-        "push",
-        "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service",
-      ]
-
-  # 3. Deploy lên Cloud Run
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud
     args:
@@ -25,10 +13,12 @@ steps:
       - "deploy"
       - "dewoo-po-service"
       - "--image"
-      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service"
+      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:latest"
       - "--region"
       - "asia-southeast1"
+      - "--platform"
+      - "managed"
+      - "--quiet"
 
-# ĐÂY LÀ DÒNG GIẢI QUYẾT LỖI CỦA BẠN
 options:
   logging: CLOUD_LOGGING_ONLY
