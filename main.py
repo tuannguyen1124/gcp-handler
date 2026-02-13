@@ -78,14 +78,16 @@ def generate_po():
                     SELECT
                         gen_random_uuid(),
                         :po_id,
-                        item_id,
-                        quantity,
-                        unit_price,
-                        quantity * unit_price
-                    FROM purchase_requisition_detail
+                        prd.item_id,
+                        prd.quantity,
+                        vp.unit_price,
+                        (prd.quantity * vp.unit_price)
+                    FROM purchase_requisition_detail prd
+                    JOIN vendor_price vp ON prd.item_id = vp.item_id 
                     WHERE 
-                        pr_id = :pr_id 
-                        AND vendor_id = :vendor_id
+                        prd.pr_id = :pr_id 
+                        AND prd.vendor_id = :vendor_id
+                        AND vp.vendor_id = :vendor_id
                 """)
                 conn.execute(insert_po_detail, {
                     "po_id": po_id,
