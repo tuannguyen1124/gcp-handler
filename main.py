@@ -27,13 +27,12 @@ engine = connect_db()
 @app.route('/create-po', methods=['POST'])
 def generate_po():
     data = request.get_json()
+    print(f"RECEIVED DATA: {data}")
     if not data:
         return jsonify({"error": "Invalid JSON"}), 400
         
     pr_id = data.get("pr_id")
     po_created_by = data.get("po_created_by")
-
-    yymm = datetime.now().strftime("%y%m")
 
     try:
         with engine.begin() as conn:
@@ -94,6 +93,9 @@ def generate_po():
                     "vendor_id": vendor_id
                 })
     except Exception as e:
+        import traceback
+        error_stack = traceback.format_exc()
+        print(error_stack)
         print(f"ERROR: {str(e)}")
         return jsonify({"error": "Internal Server Error"}), 500
           
