@@ -21,24 +21,18 @@ def connect_db():
     )
     return engine
 
-def get_base_count(conn):
-    query = sqlalchemy.text("""
-        SELECT COUNT(*) FROM purchase_order 
-        WHERE TO_CHAR(created_at, 'YYMM') = TO_CHAR(CURRENT_DATE, 'YYMM')
-    """)
-    return conn.execute(query).scalar() or 0
 
-@app.route('/generate-po', methods=['POST'])
+engine = connect_db()
+
+@app.route('/create-po', methods=['POST'])
 def generate_po():
-    data = request.json
+    data = request.get_json()
+    if not data:
+        return jsonify({"error": "Invalid JSON"}), 400
+        
     pr_id = data.get("pr_id")
     po_created_by = data.get("po_created_by")
-    
-    
-    if not pr_id:
-        return jsonify({"error": "Missing pr_id"}), 400
 
-    engine = connect_db()
     yymm = datetime.now().strftime("%y%m")
 
     try:
@@ -50,35 +44,29 @@ def generate_po():
             """)
             vendors = conn.execute(vendors_query, {"id": pr_id}).scalars().all()
             
-            current_count = get_base_count(conn)
-            
             for vendor_id in vendors:
-                current_count += 1 
-                
-                po_id = f"PO-{yymm}-{str(current_count).zfill(4)}"
                 
                 insert_po_query = sqlalchemy.text("""
                     INSERT INTO purchase_order (
-                    id, 
                     pr_id, 
                     vendor_id,
                     status, 
                     created_by,
                     created_at
                     ) VALUES (
-                        :po_id, 
                         :pr_id, 
                         :vendor_id, 
                         'Mới tạo',
                         :po_created_by,
                         NOW())
+                    RETURNING id
                 """)
-                conn.execute(insert_po_query, {
-                    "po_id": po_id, 
+                result = conn.execute(insert_po_query, {
                     "pr_id": pr_id, 
                     "vendor_id": vendor_id,
                     "po_created_by": po_created_by
                 })
+                po_id = result.fetchone()[0]
                 
                 insert_po_detail = sqlalchemy.text("""
                     INSERT INTO purchase_order_detail (
@@ -105,9 +93,8 @@ def generate_po():
                     "pr_id": pr_id,
                     "vendor_id": vendor_id
                 })
-            conn.commit() 
     except Exception as e:
-        print(f"ERROR: {e}")
+        print(f"ERROR: {str(e)}")
         return jsonify({"error": "Internal Server Error"}), 500
           
     return jsonify({"status": "PO Created Successfully", "pr_id": pr_id}), 200
