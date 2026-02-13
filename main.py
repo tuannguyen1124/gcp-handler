@@ -65,6 +65,7 @@ def generate_po():
                 "vendor_id": vendor_id
             })
             
+            
         conn.commit() 
           
     return jsonify({"status": "PO Created Successfully", "pr_id": pr_id}), 200
