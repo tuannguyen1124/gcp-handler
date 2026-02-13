@@ -38,8 +38,13 @@ def generate_po():
         with engine.begin() as conn:
             vendors_query = sqlalchemy.text("""
                 SELECT DISTINCT vendor_id 
-                FROM purchase_requisition_detail 
-                WHERE pr_id = :id
+                FROM purchase_requisition_detail prd
+                WHERE prd.pr_id = :id
+                    AND prd.vendor_id NOT IN (
+                        SELECT vendor_id 
+                        FROM purchase_order 
+                        WHERE pr_id = :id
+                    )
             """)
             vendors = conn.execute(vendors_query, {"id": pr_id}).scalars().all()
             
