@@ -32,45 +32,83 @@ def get_base_count(conn):
 def generate_po():
     data = request.json
     pr_id = data.get("pr_id")
+    po_created_by = data.get("po_created_by")
+    
     
     if not pr_id:
         return jsonify({"error": "Missing pr_id"}), 400
 
     engine = connect_db()
     yymm = datetime.now().strftime("%y%m")
-    
-    with engine.connect() as conn:
-        vendors_query = sqlalchemy.text("""
-            SELECT DISTINCT vendor_id 
-            FROM purchase_requisition_detail 
-            WHERE pr_id = :id
-        """)
-        vendors = conn.execute(vendors_query, {"id": pr_id}).fetchall()
-        print(f"DEBUG: Found {len(vendors)} vendors for PR_ID: {pr_id}")
-        
-        if not vendors:
-            return jsonify({"status": "No vendors found, no PO created", "pr_id": pr_id}), 200
-        
-        current_count = get_base_count(conn)
-        
-        for row in vendors:
-            vendor_id = row[0]
-            current_count += 1 
-            
-            po_id = f"PO-{yymm}-{str(current_count).zfill(4)}"
-            
-            insert_po_query = sqlalchemy.text("""
-                INSERT INTO purchase_order (id, pr_id, vendor_id, created_at)
-                VALUES (:po_id, :pr_id, :vendor_id, NOW())
+
+    try:
+        with engine.begin() as conn:
+            vendors_query = sqlalchemy.text("""
+                SELECT DISTINCT vendor_id 
+                FROM purchase_requisition_detail 
+                WHERE pr_id = :id
             """)
-            conn.execute(insert_po_query, {
-                "po_id": po_id, 
-                "pr_id": pr_id, 
-                "vendor_id": vendor_id
-            })
+            vendors = conn.execute(vendors_query, {"id": pr_id}).scalars().all()
             
+            current_count = get_base_count(conn)
             
-        conn.commit() 
+            for vendor_id in vendors:
+                current_count += 1 
+                
+                po_id = f"PO-{yymm}-{str(current_count).zfill(4)}"
+                
+                insert_po_query = sqlalchemy.text("""
+                    INSERT INTO purchase_order (
+                    id, 
+                    pr_id, 
+                    vendor_id,
+                    status, 
+                    created_by,
+                    created_at
+                    ) VALUES (
+                        :po_id, 
+                        :pr_id, 
+                        :vendor_id, 
+                        'Mới tạo',
+                        :po_created_by,
+                        NOW())
+                """)
+                conn.execute(insert_po_query, {
+                    "po_id": po_id, 
+                    "pr_id": pr_id, 
+                    "vendor_id": vendor_id,
+                    "po_created_by": po_created_by
+                })
+                
+                insert_po_detail = sqlalchemy.text("""
+                    INSERT INTO purchase_order_detail (
+                        id,
+                        po_id,
+                        item_id,
+                        quantity,
+                        unit_price,
+                        total_amount)
+                    SELECT
+                        gen_random_uuid(),
+                        :po_id,
+                        item_id,
+                        quantity,
+                        unit_price,
+                        quantity * unit_price
+                    FROM purchase_requisition_detail
+                    WHERE 
+                        pr_id = :pr_id 
+                        AND vendor_id = :vendor_id
+                """)
+                conn.execute(insert_po_detail, {
+                    "po_id": po_id,
+                    "pr_id": pr_id,
+                    "vendor_id": vendor_id
+                })
+            conn.commit() 
+    except Exception as e:
+        print(f"ERROR: {e}")
+        return jsonify({"error": "Internal Server Error"}), 500
           
     return jsonify({"status": "PO Created Successfully", "pr_id": pr_id}), 200
 
