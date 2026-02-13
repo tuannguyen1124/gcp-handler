@@ -46,6 +46,10 @@ def generate_po():
             WHERE pr_id = :id
         """)
         vendors = conn.execute(vendors_query, {"id": pr_id}).fetchall()
+        print(f"DEBUG: Found {len(vendors)} vendors for PR_ID: {pr_id}")
+        
+        if not vendors:
+            return jsonify({"status": "No vendors found, no PO created", "pr_id": pr_id}), 200
         
         current_count = get_base_count(conn)
         
