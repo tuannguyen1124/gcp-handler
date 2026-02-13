@@ -1,5 +1,4 @@
 Flask==3.0.0
 SQLAlchemy==2.0.25
 pg8000==1.30.3
-functions-framework==3.4.0
-gunicorn==21.2.0
+gunicorn==20.1.0

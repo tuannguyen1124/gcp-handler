@@ -56,7 +56,7 @@ def generate_po():
             po_id = f"PO-{yymm}-{str(current_count).zfill(4)}"
             
             insert_po_query = sqlalchemy.text("""
-                INSERT INTO purchase_order (po_id, pr_id, vendor_id, created_at)
+                INSERT INTO purchase_order (id, pr_id, vendor_id, created_at)
                 VALUES (:po_id, :pr_id, :vendor_id, NOW())
             """)
             conn.execute(insert_po_query, {
