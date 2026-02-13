@@ -1,0 +1,34 @@
+steps:
+  # 1. Build Docker image
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      [
+        "build",
+        "-t",
+        "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service",
+        ".",
+      ]
+
+  # 2. Push image lên Registry
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      [
+        "push",
+        "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service",
+      ]
+
+  # 3. Deploy lên Cloud Run
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: gcloud
+    args:
+      - "run"
+      - "deploy"
+      - "dewoo-po-service"
+      - "--image"
+      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service"
+      - "--region"
+      - "asia-southeast1"
+
+# ĐÂY LÀ DÒNG GIẢI QUYẾT LỖI CỦA BẠN
+options:
+  logging: CLOUD_LOGGING_ONLY
