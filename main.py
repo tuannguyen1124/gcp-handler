@@ -98,7 +98,7 @@ def generate_po():
                     FROM purchase_requisition_detail prd
                     JOIN vendor_price vp ON prd.item_id = vp.item_id 
                     WHERE 
-                        prd.pr_id = :pr_id 
+                        prd.parent_id = :pr_id 
                         AND prd.vendor_id = :vendor_id
                         AND vp.vendor_id = :vendor_id
                 """)
