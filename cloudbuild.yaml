@@ -1,14 +1,13 @@
 steps:
-  # Step 1: Build image với Kaniko (Giữ nguyên vì rất tối ưu)
+  # Bước 1: Build Image bằng Kaniko
   - name: "gcr.io/kaniko-project/executor"
     args:
-      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:$SHORT_SHA
-      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:latest
+      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/dewoo-po-service:$SHORT_SHA
       - --dockerfile=Dockerfile
       - --cache=true
       - --cache-ttl=24h
 
-  # Step 2: Deploy lên Cloud Run
+  # Bước 2: Deploy lên Cloud Run
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud
     args:
@@ -16,11 +15,19 @@ steps:
       - "deploy"
       - "dewoo-po-service"
       - "--image"
-      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:$SHORT_SHA"
+      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/dewoo-po-service:$SHORT_SHA"
       - "--region"
       - "asia-southeast1"
       - "--platform"
       - "managed"
+      - "--add-cloudsql-instances"
+      - "stoked-reality-484408-i7:asia-southeast1:dewoo-root"
+      # Thiết lập các biến môi trường thông thường
+      - "--set-env-vars"
+      - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root"
+      - "--set-secrets"
+      - "DB_PASS=DB_PASS:latest,DB_USER=DB_USER:latest,DB_NAME=DB_NAME:latest"
+      - "--allow-unauthenticated"
       - "--quiet"
 
 options:
