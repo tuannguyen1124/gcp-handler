@@ -47,7 +47,7 @@ def generate_po():
             vendors_query = sqlalchemy.text("""
                 SELECT DISTINCT vendor_id 
                 FROM purchase_requisition_detail prd
-                WHERE prd.pr_id = :id
+                WHERE prd.parent_id = :id
                     AND prd.vendor_id NOT IN (
                         SELECT vendor_id 
                         FROM purchase_order 
