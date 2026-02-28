@@ -26,6 +26,14 @@ engine = connect_db()
 
 @app.route('/create-po', methods=['POST'])
 def generate_po():
+    # 1. Lấy mã bí mật từ biến môi trường và từ Header của AppSheet
+    expected_secret = os.environ.get("APPSHEET_SECRET")
+    client_secret = request.headers.get("X-Custom-Auth")
+
+    if not client_secret or client_secret != expected_secret:
+        return jsonify({"error": "Unauthorized"}), 403
+    
+    
     data = request.get_json()
     print(f"RECEIVED DATA: {data}")
     if not data:
