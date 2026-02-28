@@ -21,7 +21,6 @@ def connect_db():
     )
     return engine
 
-
 engine = connect_db()
 
 @app.route('/create-po', methods=['POST'])
