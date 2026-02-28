@@ -1,19 +1,22 @@
 steps:
+  # Step 1: Build image với Kaniko (Giữ nguyên vì rất tối ưu)
   - name: "gcr.io/kaniko-project/executor"
     args:
+      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:$SHORT_SHA
       - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:latest
       - --dockerfile=Dockerfile
       - --cache=true
       - --cache-ttl=24h
 
+  # Step 2: Deploy lên Cloud Run
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud
     args:
       - "run"
       - "deploy"
-      - "dewoo-po-service"
+      - "dewoo-po-service" # Đảm bảo tên này duy nhất
       - "--image"
-      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:latest"
+      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/dewoo-po-service:$SHORT_SHA"
       - "--region"
       - "asia-southeast1"
       - "--platform"
