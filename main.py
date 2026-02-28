@@ -70,19 +70,19 @@ def generate_po():
                     "vendor_id": vendor_id,
                     "po_created_by": po_created_by
                 })
-                po_id = result.fetchone()[0]
+                parent_id = result.fetchone()[0]
                 
                 insert_po_detail = sqlalchemy.text("""
                     INSERT INTO purchase_order_detail (
                         id,
-                        po_id,
+                        parent_id,
                         item_id,
                         quantity,
                         unit_price,
                         total_amount)
                     SELECT
                         gen_random_uuid(),
-                        :po_id,
+                        :parent_id,
                         prd.item_id,
                         prd.quantity,
                         vp.unit_price,
@@ -95,7 +95,7 @@ def generate_po():
                         AND vp.vendor_id = :vendor_id
                 """)
                 conn.execute(insert_po_detail, {
-                    "po_id": po_id,
+                    "parent_id": parent_id,
                     "pr_id": pr_id,
                     "vendor_id": vendor_id
                 })
@@ -107,6 +107,7 @@ def generate_po():
         return jsonify({"error": "Internal Server Error"}), 500
           
     return jsonify({"status": "PO Created Successfully", "pr_id": pr_id}), 200
+
 
 if __name__ == "__main__":
     app.run(debug=True, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
