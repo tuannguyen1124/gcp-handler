@@ -96,7 +96,7 @@ def generate_po():
                         prd.quantity,
                         vp.unit_price,
                         (prd.quantity * vp.unit_price),
-                        prd.expected_delivery_date + INTERVAL '7 days'
+                        prd.expected_delivery_date
                     FROM purchase_requisition_detail prd
                     JOIN vendor_price vp ON prd.item_id = vp.item_id 
                     WHERE 
