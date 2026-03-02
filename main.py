@@ -88,7 +88,9 @@ def generate_po():
                         quantity,
                         unit_price,
                         total_amount,
-                        estimated_delivery_date)
+                        estimated_delivery_date,
+                        is_priority
+                        )
                     SELECT
                         gen_random_uuid(),
                         :parent_id,
@@ -96,7 +98,8 @@ def generate_po():
                         prd.quantity,
                         vp.unit_price,
                         (prd.quantity * vp.unit_price),
-                        prd.expected_delivery_date
+                        prd.expected_delivery_date,
+                        prd.is_priority
                     FROM purchase_requisition_detail prd
                     JOIN vendor_price vp ON prd.item_id = vp.item_id 
                     WHERE 
