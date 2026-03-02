@@ -87,14 +87,16 @@ def generate_po():
                         item_id,
                         quantity,
                         unit_price,
-                        total_amount)
+                        total_amount,
+                        estimated_delivery_date)
                     SELECT
                         gen_random_uuid(),
                         :parent_id,
                         prd.item_id,
                         prd.quantity,
                         vp.unit_price,
-                        (prd.quantity * vp.unit_price)
+                        (prd.quantity * vp.unit_price),
+                        SELECT DATE_ADD(prd.expected_delivery_date, INTERVAL 7 DAY)
                     FROM purchase_requisition_detail prd
                     JOIN vendor_price vp ON prd.item_id = vp.item_id 
                     WHERE 
