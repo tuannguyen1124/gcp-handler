@@ -44,9 +44,18 @@ def generate_po():
     try:
         with engine.begin() as conn:
             vendors_query = sqlalchemy.text("""
-                SELECT DISTINCT vendor_id 
+                SELECT DISTINCT prd.vendor_id 
                 FROM purchase_requisition_detail prd
-                WHERE prd.parent_id = :id
+                WHERE prd.parent_id = :id 
+                  AND prd.vendor_id IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 
+                      FROM purchase_order_detail pod
+                      JOIN purchase_order po ON pod.parent_id = po.id
+                      WHERE po.pr_id = :id 
+                        AND pod.item_id = prd.item_id
+                        AND po.status NOT IN ('Từ chối duyệt', 'Đã hủy', 'Đã đóng')
+                  )
             """)
             vendors = conn.execute(vendors_query, {"id": pr_id}).scalars().all()
             
