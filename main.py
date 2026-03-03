@@ -59,7 +59,7 @@ def generate_po():
             """)
             vendors = conn.execute(vendors_query, {"id": pr_id}).scalars().all()
             
-            for v_id in vendors: 
+            for v_id in vendors:  
                 check_po_query = sqlalchemy.text("""
                     SELECT id FROM purchase_order 
                     WHERE pr_id = :pr_id 
@@ -71,19 +71,17 @@ def generate_po():
                 
                 if existing_po:
                     parent_id = existing_po[0]
-                else: 
+                else:  
                     insert_po_query = sqlalchemy.text("""
                         INSERT INTO purchase_order (pr_id, vendor_id, status, created_by, created_at)
                         VALUES (:pr_id, :v_id, 'Mới tạo', :created_by, NOW())
                         RETURNING id
                     """)
                     result = conn.execute(insert_po_query, {
-                        "pr_id": pr_id, 
-                        "v_id": v_id,
-                        "created_by": po_created_by
+                        "pr_id": pr_id, "v_id": v_id, "created_by": po_created_by
                     })
                     parent_id = result.fetchone()[0]
-                
+                 
                 insert_po_detail = sqlalchemy.text("""
                     INSERT INTO purchase_order_detail (
                         id, parent_id, item_id, quantity, unit_price, total_amount, estimated_delivery_date, is_priority
@@ -102,9 +100,12 @@ def generate_po():
                     WHERE prd.parent_id = :pr_id 
                       AND prd.vendor_id = :v_id
                       AND NOT EXISTS (
-                          SELECT 1 FROM purchase_order_detail pod 
-                          WHERE pod.parent_id = :parent_id 
-                            AND pod.item_id = prd.item_id
+                          SELECT 1 FROM purchase_order_detail pod_check
+                          JOIN purchase_order po_check ON pod_check.parent_id = po_check.id
+                          WHERE po_check.pr_id = :pr_id 
+                            AND pod_check.item_id = prd.item_id
+                            AND po_check.status NOT IN ('Từ chối duyệt', 'Đã hủy', 'Đã đóng')
+                            AND po_check.id != :parent_id
                       )
                 """)
                 conn.execute(insert_po_detail, {
