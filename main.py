@@ -50,79 +50,49 @@ def generate_po():
             """)
             vendors = conn.execute(vendors_query, {"id": pr_id}).scalars().all()
             
-            for vendor_id in vendors:
+            for v_id in vendors: 
                 check_po_query = sqlalchemy.text("""
                     SELECT id FROM purchase_order 
                     WHERE pr_id = :pr_id 
                       AND vendor_id = :v_id 
                       AND status = 'Mới tạo'
-                    LIMIT 1
+                    ORDER BY created_at DESC LIMIT 1
                 """)
-                existing_po = conn.execute(check_po_query, {"pr_id": pr_id, "v_id": vendor_id}).fetchone()
+                existing_po = conn.execute(check_po_query, {"pr_id": pr_id, "v_id": v_id}).fetchone()
                 
                 if existing_po:
                     parent_id = existing_po[0]
-                else:
+                else: 
                     insert_po_query = sqlalchemy.text("""
                         INSERT INTO purchase_order (pr_id, vendor_id, status, created_by, created_at)
-                        VALUES (:pr_id, :vendor_id, 'Mới tạo', :created_by, NOW())
+                        VALUES (:pr_id, :v_id, 'Mới tạo', :created_by, NOW())
                         RETURNING id
                     """)
                     result = conn.execute(insert_po_query, {
                         "pr_id": pr_id, 
-                        "vendor_id": vendor_id,
+                        "v_id": v_id,
                         "created_by": po_created_by
                     })
                     parent_id = result.fetchone()[0]
                 
-                insert_po_query = sqlalchemy.text("""
-                    INSERT INTO purchase_order (
-                    pr_id, 
-                    vendor_id,
-                    status, 
-                    created_by,
-                    created_at
-                    ) VALUES (
-                        :pr_id, 
-                        :vendor_id, 
-                        'Mới tạo',
-                        :po_created_by,
-                        NOW())
-                    RETURNING id
-                """)
-                result = conn.execute(insert_po_query, {
-                    "pr_id": pr_id, 
-                    "vendor_id": vendor_id,
-                    "po_created_by": po_created_by
-                })
-                parent_id = result.fetchone()[0]
-                
                 insert_po_detail = sqlalchemy.text("""
                     INSERT INTO purchase_order_detail (
-                        id,
-                        parent_id,
-                        item_id,
-                        quantity,
-                        unit_price,
-                        total_amount,
-                        estimated_delivery_date,
-                        is_priority
-                        )
+                        id, parent_id, item_id, quantity, unit_price, total_amount, estimated_delivery_date, is_priority
+                    )
                     SELECT
                         gen_random_uuid(),
                         :parent_id,
                         prd.item_id,
                         prd.quantity,
-                        vp.unit_price,
-                        (prd.quantity * vp.unit_price),
+                        COALESCE(vp.unit_price, 0),
+                        (prd.quantity * COALESCE(vp.unit_price, 0)),
                         prd.expected_delivery_date,
                         prd.is_priority
                     FROM purchase_requisition_detail prd
-                    JOIN vendor_price vp ON prd.item_id = vp.item_id AND vp.vendor_id = :vendor_id
-                    WHERE 
-                        prd.parent_id = :pr_id 
-                        AND prd.vendor_id = :vendor_id
-                        AND NOT EXISTS (
+                    LEFT JOIN vendor_price vp ON prd.item_id = vp.item_id AND vp.vendor_id = :v_id
+                    WHERE prd.parent_id = :pr_id 
+                      AND prd.vendor_id = :v_id
+                      AND NOT EXISTS (
                           SELECT 1 FROM purchase_order_detail pod 
                           WHERE pod.parent_id = :parent_id 
                             AND pod.item_id = prd.item_id
@@ -131,7 +101,7 @@ def generate_po():
                 conn.execute(insert_po_detail, {
                     "parent_id": parent_id,
                     "pr_id": pr_id,
-                    "vendor_id": vendor_id
+                    "v_id": v_id
                 })
     except Exception as e:
         import traceback
