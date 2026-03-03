@@ -74,7 +74,7 @@ def generate_po():
                 else:  
                     insert_po_query = sqlalchemy.text("""
                         INSERT INTO purchase_order (pr_id, vendor_id, status, created_by, created_at)
-                        VALUES (:pr_id, :v_id, 'Mới tạo', :created_by, NOW())
+                        VALUES (:pr_id, :v_id, 'Mới tạo', :created_by, timezone('Asia/Ho_Chi_Minh', NOW())
                         RETURNING id
                     """)
                     result = conn.execute(insert_po_query, {
