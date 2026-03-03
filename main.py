@@ -26,7 +26,6 @@ engine = connect_db()
 
 @app.route('/create-po', methods=['POST'])
 def generate_po():
-    # 1. Lấy mã bí mật từ biến môi trường và từ Header của AppSheet
     expected_secret = os.environ.get("APPSHEET_SECRET")
     client_secret = request.headers.get("X-Custom-Auth")
 
@@ -48,15 +47,33 @@ def generate_po():
                 SELECT DISTINCT vendor_id 
                 FROM purchase_requisition_detail prd
                 WHERE prd.parent_id = :id
-                    AND prd.vendor_id NOT IN (
-                        SELECT vendor_id 
-                        FROM purchase_order 
-                        WHERE pr_id = :id
-                    )
             """)
             vendors = conn.execute(vendors_query, {"id": pr_id}).scalars().all()
             
             for vendor_id in vendors:
+                check_po_query = sqlalchemy.text("""
+                    SELECT id FROM purchase_order 
+                    WHERE pr_id = :pr_id 
+                      AND vendor_id = :v_id 
+                      AND status = 'Mới tạo'
+                    LIMIT 1
+                """)
+                existing_po = conn.execute(check_po_query, {"pr_id": pr_id, "v_id": vendor_id}).fetchone()
+                
+                if existing_po:
+                    parent_id = existing_po[0]
+                else:
+                    insert_po_query = sqlalchemy.text("""
+                        INSERT INTO purchase_order (pr_id, vendor_id, status, created_by, created_at)
+                        VALUES (:pr_id, :vendor_id, 'Mới tạo', :created_by, NOW())
+                        RETURNING id
+                    """)
+                    result = conn.execute(insert_po_query, {
+                        "pr_id": pr_id, 
+                        "vendor_id": vendor_id,
+                        "created_by": po_created_by
+                    })
+                    parent_id = result.fetchone()[0]
                 
                 insert_po_query = sqlalchemy.text("""
                     INSERT INTO purchase_order (
@@ -101,11 +118,15 @@ def generate_po():
                         prd.expected_delivery_date,
                         prd.is_priority
                     FROM purchase_requisition_detail prd
-                    JOIN vendor_price vp ON prd.item_id = vp.item_id 
+                    JOIN vendor_price vp ON prd.item_id = vp.item_id AND vp.vendor_id = :vendor_id
                     WHERE 
                         prd.parent_id = :pr_id 
                         AND prd.vendor_id = :vendor_id
-                        AND vp.vendor_id = :vendor_id
+                        AND NOT EXISTS (
+                          SELECT 1 FROM purchase_order_detail pod 
+                          WHERE pod.parent_id = :parent_id 
+                            AND pod.item_id = prd.item_id
+                      )
                 """)
                 conn.execute(insert_po_detail, {
                     "parent_id": parent_id,
