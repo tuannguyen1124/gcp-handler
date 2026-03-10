@@ -75,6 +75,5 @@ def generate_gr():
           
     return jsonify({
         "status": "GR Details Updated Successfully", 
-        "gr_id": gr_id,
-        "rows_affected": rows_updated
+        "gr_id": gr_id
     }), 200
