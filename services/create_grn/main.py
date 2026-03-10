@@ -66,6 +66,7 @@ def generate_gr():
             
             conn.execute(create_grn_detail_query, {"gr_id": gr_id,"po_id":po_id})
 
+
     except Exception as e:
         import traceback
         error_stack = traceback.format_exc()
