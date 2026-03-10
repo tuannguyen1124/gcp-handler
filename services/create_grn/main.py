@@ -64,7 +64,9 @@ def generate_gr():
                     and status <> 'Đã giao đủ hàng';
             """)
             
-            conn.execute(create_grn_detail_query, {"gr_id": gr_id,"po_id":po_id})
+            result = conn.execute(create_grn_detail_query, {"gr_id": gr_id,"po_id":po_id})
+            
+            print(f"SQL EXECUTION SUCCESS: {result.rowcount} rows inserted for PO: {po_id}")
 
     except Exception as e:
         import traceback
