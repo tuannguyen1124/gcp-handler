@@ -61,7 +61,8 @@ def generate_gr():
                     0
                 from purchase_order_detail pod
                 where pod.parent_id = :po_id
-                    and status <> 'Đã giao đủ hàng';
+                    and (pod.status <> 'Đã giao đủ hàng' 
+                        OR pod.status IS NULL);
             """)
             
             result = conn.execute(create_grn_detail_query, {"gr_id": gr_id,"po_id":po_id})
