@@ -57,7 +57,7 @@ def generate_gr():
                     gen_random_uuid(),
                     :gr_id,
                     pod.item_id,
-                    pod.quantity,
+                    pod.quantity- COALESCE(v_status_creating_details,0),
                     0
                 from purchase_order_detail pod
                 where pod.parent_id = :po_id
