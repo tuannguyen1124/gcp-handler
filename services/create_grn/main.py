@@ -58,12 +58,17 @@ def generate_gr():
                     pod.item_id,
                     pod.quantity- COALESCE(pod.delivered_quantity,0)
                 from purchase_order_detail pod
-                where pod.parent_id = :po_id
-                    and (pod.status <> 'Đã giao đủ hàng' 
-                        OR pod.status IS NULL);
+                WHERE pod.parent_id = :po_id
+                  AND (pod.status <> 'Đã giao đủ hàng' OR pod.status IS NULL)
+                  AND pod.id = ANY(string_to_array(:selected_items, ' , '))
+                  AND (pod.quantity - COALESCE(pod.delivered_quantity, 0)) > 0;
             """)
             
-            result = conn.execute(create_grn_detail_query, {"gr_id": gr_id,"po_id":po_id})
+            result = conn.execute(create_grn_detail_query, {
+                "gr_id": gr_id,
+                "po_id": po_id,
+                "selected_items": data.get("selected_items", "")
+            })
             
             print(f"SQL EXECUTION SUCCESS: {result.rowcount} rows inserted for PO: {po_id}")
 
