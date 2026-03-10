@@ -50,7 +50,6 @@ def generate_gr():
                     id,
                     parent_id,
                     item_id,
-                    total_quantity,
                     delivered_quantity
                     )
                 select 
