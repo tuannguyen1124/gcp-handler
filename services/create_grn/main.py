@@ -39,6 +39,7 @@ def generate_gr():
         
     gr_id = data.get("gr_id")
     po_id = data.get("po_id")
+    selected_items = data.get("selected_items")
 
     if not gr_id:
         return jsonify({"error": "Missing gr_id"}), 400
@@ -67,7 +68,7 @@ def generate_gr():
             result = conn.execute(create_grn_detail_query, {
                 "gr_id": gr_id,
                 "po_id": po_id,
-                "selected_items": data.get("selected_items", "")
+                "selected_items": selected_items
             })
             
             print(f"SQL EXECUTION SUCCESS: {result.rowcount} rows inserted for PO: {po_id}")
