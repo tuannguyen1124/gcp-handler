@@ -61,7 +61,7 @@ def generate_gr():
                 from purchase_order_detail pod
                 WHERE pod.parent_id = :po_id
                   AND (pod.status <> 'Đã giao đủ hàng' OR pod.status IS NULL)
-                  AND pod.id = ANY(string_to_array(:selected_items, ' , '))
+                  AND pod.item_id = ANY(string_to_array(:selected_items, ' , '))
                   AND (pod.quantity - COALESCE(pod.delivered_quantity, 0)) > 0;
             """)
             
