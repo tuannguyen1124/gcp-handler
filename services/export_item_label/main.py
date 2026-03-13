@@ -10,11 +10,19 @@ app = Flask(__name__)
 # Khởi tạo client storage ngoài hàm để tối ưu hiệu năng (reuse connection)
 client = storage.Client()
 BUCKET_NAME = "item_label"
+font_path = os.path.join(os.getcwd(), "Roboto.ttf")
 
 def generate_complex_label(data):
     # Lấy dữ liệu từ AppSheet gửi sang, nếu không có thì dùng mặc định
     item_name = data.get("item_name", "Tên sản phẩm")
     label_code = data.get("label_code", "QR-UNKNOWN")
+    
+    if os.path.exists(font_path):
+        pdf.add_font("VietnameseFont", "", font_path, uni=True)
+        current_font = "VietnameseFont"
+    else:
+        # Nếu không tìm thấy font, quay lại Arial mặc định (sẽ bị lỗi dấu)
+        current_font = "Arial"
 
     pdf = FPDF(unit="mm", format=(100, 30))
     pdf.add_page()
@@ -30,11 +38,11 @@ def generate_complex_label(data):
         print(f"Lỗi tải logo: {e}")
 
     # 2. Tên sản phẩm
-    pdf.set_font("Arial", "B", 10)
+    pdf.set_font(current_font, "B", 10)
     pdf.set_xy(23, 2) # X = logo_width(18) + lề(2) + khoảng cách(3)
     pdf.multi_cell(52, 5, f" {item_name}", align="L")
     
-    pdf.set_font("Arial", "", 8)
+    pdf.set_font(current_font, "", 8)
     pdf.set_xy(23, 15)
     pdf.cell(52, 5, f" Code: {label_code}", align="L")
 
