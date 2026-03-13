@@ -2,13 +2,11 @@ import os
 import qrcode
 import pytz
 import sqlalchemy
-import pg8000
 from datetime import datetime
 from flask import Flask, request, jsonify
 from fpdf import FPDF
 from io import BytesIO
 from google.cloud import storage
-from sqlalchemy import create_engine, text
 
 app = Flask(__name__)
 storage_client = storage.Client()
@@ -18,27 +16,23 @@ BUCKET_NAME = "item_label"
 local_tz = pytz.timezone('Asia/Bangkok')
 
 def connect_db():
-    """Khởi tạo engine bằng Creator Function để tránh lỗi Communication Error"""
     db_user = os.environ.get("DB_USER", "postgres")
     db_pass = os.environ.get("DB_PASS")
     db_name = os.environ.get("DB_NAME")
     instance_connection_name = os.environ.get("INSTANCE_CONNECTION_NAME")
     
-    # Đường dẫn Unix Socket chuẩn trên Cloud Run
-    unix_socket = f"/cloudsql/{instance_connection_name}/.s.PGSQL.5432"
-
-    def getconn():
-        return pg8000.connect(
-            user=db_user,
+    # Sử dụng đúng cấu trúc URL từ service đang hoạt động của bạn
+    engine = sqlalchemy.create_engine(
+        sqlalchemy.engine.url.URL.create(
+            drivername="postgresql+pg8000",
+            username=db_user,
             password=db_pass,
             database=db_name,
-            unix_sock=unix_socket
+            query={"unix_sock": f"/cloudsql/{instance_connection_name}/.s.PGSQL.5432"}
         )
+    )
+    return engine
 
-    # Sử dụng creator để khởi tạo kết nối vật lý trực tiếp
-    return create_engine("postgresql+pg8000://", creator=getconn)
-
-# Khởi tạo engine toàn cục
 engine = connect_db()
 
 def generate_complex_label(qr_content, title_text, fields_data):
@@ -50,6 +44,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
     
     curr_dir = os.path.dirname(os.path.abspath(__file__))
     
+    # Nạp font (Arial làm dự phòng nếu thiếu file font)
     try:
         pdf.add_font("Roboto", "", os.path.join(curr_dir, "Roboto-Regular.ttf"))
         pdf.add_font("Roboto", "B", os.path.join(curr_dir, "Roboto-Bold.ttf"))
@@ -62,8 +57,8 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
-    pdf.rect(1, 1, 98, 28)
-    pdf.line(70, 1, 70, 29)
+    pdf.rect(1, 1, 98, 28)        
+    pdf.line(70, 1, 70, 29)       
 
     # --- HÀNG 1: LOGO & TITLE ---
     pdf.set_font(font_logo, "", 10)
@@ -115,80 +110,74 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
 @app.route('/generate-labels', methods=['POST'])
 def process_webhook():
-    """ 
-    trường hợp không truyền gr_id vào request có nghĩa là tem này thuộc loại SX (SX) hoặc NKTP (nhập kho thành phẩm)
- 
-    2 trường hợp này sẽ xử lý sau, tem của 2 trường hợp này sẽ sinh ra sau khi qc 
-    """
     data = request.get_json(silent=True) or {}
     gr_id = data.get("gr_id") 
     now_local = datetime.now(local_tz)
 
+    if not gr_id:
+        # Xử lý trường hợp SX/NKTP hoặc thiếu dữ liệu
+        return jsonify({"status": "info", "message": "SX/NKTP logic pending (No gr_id)"}), 200
+
     try:
+        # Sử dụng engine.begin() để đảm bảo tính nhất quán (Transaction)
         with engine.begin() as conn:
-            if gr_id:
-                query_details = text("""
-                    SELECT grd.id as detail_id, grd.item_id, i.name as item_name, grd.delivered_quantity
-                    FROM public.goods_receipt_detail grd
-                    JOIN public.item i ON grd.item_id = i.id
-                    WHERE grd.parent_id = :gr_id
+            # 1. Tìm tất cả chi tiết phiếu nhập
+            query_details = sqlalchemy.text("""
+                SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
+                FROM goods_receipt_detail grd
+                JOIN item i ON grd.item_id = i.id
+                WHERE grd.parent_id = :gr_id
+            """)
+            details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
+
+            if not details:
+                return jsonify({"status": "warning", "message": "No details found"}), 200
+
+            for row in details:
+                # 2. Tạo bản ghi item_lot
+                ins_lot = sqlalchemy.text("""
+                    INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
+                    VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC')
+                    RETURNING id
                 """)
-                details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
+                new_lot_id = conn.execute(ins_lot, {
+                    "i_id": row.item_id,
+                    "qty": row.delivered_quantity,
+                    "now": now_local
+                }).fetchone()[0]
 
-                if not details:
-                    return jsonify({"status": "warning", "message": f"No details found for GR {gr_id}"}), 200
+                # 3. Cập nhật lot_id ngược lại vào goods_receipt_detail
+                conn.execute(sqlalchemy.text("""
+                    UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id
+                """), {"lot_id": new_lot_id, "id": row.id})
 
-                processed_count = 0
-                for row in details:
-                    # 1. Tạo bản ghi item_lot
-                    ins_lot = text("""
-                        INSERT INTO public.item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
-                        VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC')
-                        RETURNING id
-                    """)
-                    res_lot = conn.execute(ins_lot, {
-                        "i_id": row.item_id,
-                        "qty": row.delivered_quantity,
-                        "now": now_local
-                    })
-                    new_lot_id = res_lot.fetchone()[0]
+                # 4. Tạo bản ghi item_label
+                ins_label = sqlalchemy.text("""
+                    INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
+                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now)
+                    RETURNING id
+                """)
+                label_id = conn.execute(ins_label, {
+                    "i_id": row.item_id,
+                    "gr_id": gr_id,
+                    "lot_id": new_lot_id,
+                    "now": now_local
+                }).fetchone()[0]
 
-                    # 2. Cập nhật lot_id ngược lại vào goods_receipt_detail
-                    conn.execute(text("""
-                        UPDATE public.goods_receipt_detail SET lot_id = :lot_id WHERE id = :detail_id
-                    """), {"lot_id": new_lot_id, "detail_id": row.detail_id})
+                # 5. Cấu hình các trường hiển thị trên Tem
+                dynamic_fields = [
+                    {"label": "Mã SP:", "value": row.item_id},
+                    {"label": "Số lô:", "value": new_lot_id},
+                    {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
+                ]
 
-                    # 3. Tạo bản ghi item_label
-                    ins_label = text("""
-                        INSERT INTO public.item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
-                        VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now)
-                        RETURNING id
-                    """)
-                    res_label = conn.execute(ins_label, {
-                        "i_id": row.item_id,
-                        "gr_id": gr_id,
-                        "lot_id": new_lot_id,
-                        "now": now_local
-                    })
-                    label_id = res_label.fetchone()[0]
-
-                    # 4. Cấu hình Fields tem
-                    dynamic_fields = [
-                        {"label": "Mã SP:", "value": row.item_id},
-                        {"label": "Số lô:", "value": new_lot_id},
-                        {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
-                    ]
-
-                    # 5. PDF & Storage
-                    pdf_content = generate_complex_label(label_id, row.item_name, dynamic_fields)
-                    storage_client.bucket(BUCKET_NAME).blob(f"labels/{label_id}.pdf").upload_from_string(
-                        bytes(pdf_content), content_type="application/pdf"
-                    )
-                    processed_count += 1
-                
-                return jsonify({"status": "success", "message": f"Processed {processed_count} items"}), 200
-            else:
-                return jsonify({"status": "info", "message": "SX/NKTP logic pending"}), 200
+                # 6. Tạo PDF và Upload lên Cloud Storage
+                pdf_content = generate_complex_label(label_id, row.item_name, dynamic_fields)
+                storage_client.bucket(BUCKET_NAME).blob(f"labels/{label_id}.pdf").upload_from_string(
+                    bytes(pdf_content), content_type="application/pdf"
+                )
+            
+        return jsonify({"status": "success", "gr_id": gr_id}), 200
 
     except Exception as e:
         import traceback
