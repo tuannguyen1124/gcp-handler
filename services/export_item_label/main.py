@@ -33,53 +33,69 @@ def generate_complex_label(data):
         else:
             current_font = "Arial"
 
-        # --- HÀNG 1: LOGO & NAME ---
+        # --- CẤU HÌNH KHUNG & ĐƯỜNG KẺ ---
+        pdf.set_draw_color(0, 0, 0)
+        pdf.set_line_width(0.3)
+        
+        # 2. Vẽ Border bao quanh toàn bộ file (cách mép 1mm)
+        pdf.rect(1, 1, 98, 28) 
+        
+        # 3. Vẽ đường dọc chia đôi vùng nội dung (x=70) và vùng QR (x=70 đến 99)
+        pdf.line(70, 1, 70, 29)
+
+        # --- HÀNG 1: LOGO & NAME (y=1 đến y=15) ---
         try:
             bucket = storage_client.bucket(BUCKET_NAME)
             logo_blob = bucket.blob("dewoo_logo.png")
-            pdf.image(logo_blob.download_as_bytes(), x=1, y=2, w=18)
+            pdf.image(logo_blob.download_as_bytes(), x=2, y=2, w=15)
         except:
-            pdf.rect(1, 2, 18, 10)
+            pdf.rect(2, 2, 15, 8)
 
         pdf.set_font(current_font, "B", 8.5)
-        pdf.set_xy(20, 2)
-        # Giảm chiều rộng multi_cell xuống 48mm để an toàn
-        pdf.multi_cell(48, 4, item_name, align="L")
+        pdf.set_xy(18, 2)
+        pdf.multi_cell(50, 4, item_name, align="L")
 
-        # --- HÀNG 2: MÃ SP & SỐ LÔ (Đưa lên cao - y=16) ---
-        y_technical = 16 # Tọa độ y mới, đưa lên gần hàng 1
-        h_row = 7        # Chiều cao hàng kỹ thuật
+        # --- CHIA ĐỀU HÀNG 2 VÀ HÀNG 3 (Độ cao mỗi hàng là 7mm) ---
+        # Hàng 2: y=15 đến y=22
+        # Hàng 3: y=22 đến y=29
+        h_equal = 7 
         
-        pdf.set_draw_color(0, 0, 0)
-        pdf.set_line_width(0.2)
-        pdf.rect(1, y_technical, 69, h_row) # Border bao quanh
-        pdf.line(35, y_technical, 35, y_technical + h_row) # Vạch chia dọc
+        # Vẽ đường kẻ ngang phân tách Hàng 1 và Hàng 2
+        pdf.line(1, 15, 70, 15)
+        # Vẽ đường kẻ ngang phân tách Hàng 2 và Hàng 3
+        pdf.line(1, 22, 70, 22)
 
         pdf.set_font(current_font, "", 7)
 
-        # Ô Mã sản phẩm nội bộ
-        pdf.set_xy(2, y_technical)
-        pdf.cell(10, h_row, "Mã SP:", align="L")
-        pdf.set_xy(12, y_technical)
-        pdf.cell(22, h_row, label_code, align="R")
+        # --- HÀNG 2: MÃ SP & SỐ LÔ (y=15) ---
+        pdf.line(35, 15, 35, 22) # Vạch chia dọc giữa Mã SP và Lô
+        
+        # Ô Mã sản phẩm
+        pdf.set_xy(2, 15)
+        pdf.cell(8, h_equal, "Mã SP:", align="L")
+        pdf.set_xy(10, 15)
+        pdf.cell(24, h_equal, label_code, align="R")
 
-        # Ô Số lô nội bộ
-        pdf.set_xy(36, y_technical)
-        pdf.cell(10, h_row, "Số lô:", align="L")
-        pdf.set_xy(46, y_technical)
-        pdf.cell(23, h_row, lot_number, align="R")
+        # Ô Số lô
+        pdf.set_xy(36, 15)
+        pdf.cell(8, h_equal, "Số lô:", align="L")
+        pdf.set_xy(44, 15)
+        pdf.cell(25, h_equal, lot_number, align="R")
 
-        # --- HÀNG 3: TRỐNG (Dưới y=23) ---
-        # Phần này hiện tại để trống, bạn có thể thêm text vào đây sau này.
+        # --- HÀNG 3: TRỐNG DỰ PHÒNG (y=22) ---
+        # Hiện tại để trống, độ cao 7mm bằng hàng trên
+        pdf.set_xy(2, 22)
+        # pdf.cell(67, h_equal, "Thông tin bổ sung...", align="L") 
 
-        # --- CỘT 3: MÃ QR (Bên phải) ---
+        # --- CỘT 3: MÃ QR (Chiếm trọn bên phải đường kẻ dọc) ---
         qr = qrcode.QRCode(version=1, box_size=10, border=1)
         qr.add_data(label_code)
         qr.make(fit=True)
         qr_img = qr.make_image(fill_color="black", back_color="white")
         qr_io = BytesIO()
         qr_img.save(qr_io, format='PNG')
-        pdf.image(qr_io.getvalue(), x=71, y=1, w=28)
+        # Căn giữa QR trong ô bên phải
+        pdf.image(qr_io.getvalue(), x=70.5, y=1.5, w=27)
 
         # --- XUẤT VÀ UPLOAD ---
         output_pdf = bytes(pdf.output())
