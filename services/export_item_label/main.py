@@ -8,67 +8,62 @@ from google.cloud import storage
 app = Flask(__name__)
 storage_client = storage.Client()
 BUCKET_NAME = "item_label"
-
 def generate_complex_label(data):
-    # Đảm bảo dữ liệu là String để tránh TypeError
     item_name = str(data.get("item_name", "N/A"))
     label_code = str(data.get("label_code", "UNKNOWN"))
 
+    # 1. Khởi tạo PDF và TẮT TỰ ĐỘNG NGẮT TRANG
     pdf = FPDF(unit="mm", format=(100, 30))
+    pdf.set_auto_page_break(auto=False) # Quan trọng: Ngăn việc sinh thêm trang mới
     pdf.add_page()
-    
-    # 1. Xử lý Font
+    pdf.set_margins(2, 2, 2)
+
+    # 2. Xử lý Font
     current_dir = os.path.dirname(os.path.abspath(__file__))
     font_path = os.path.join(current_dir, "Roboto-Regular.ttf")
     if os.path.exists(font_path):
         pdf.add_font("Roboto", "", font_path)
-        pdf.set_font("Roboto", "", 10)
         current_font = "Roboto"
     else:
-        pdf.set_font("Arial", "", 10)
         current_font = "Arial"
 
-    # 2. Xử lý Logo (Cách an toàn nhất cho fpdf2)
+    # 3. Vẽ Logo
     try:
         bucket = storage_client.bucket(BUCKET_NAME)
         logo_blob = bucket.blob("dewoo_logo.png")
-        # Tải về dạng bytes thay vì BytesIO để tránh TypeError trên một số bản fpdf
-        logo_data = logo_blob.download_as_bytes()
-        pdf.image(logo_data, x=2, y=5, w=18)
-    except Exception as e:
-        print(f"Logo error log: {str(e)}")
+        pdf.image(logo_blob.download_as_bytes(), x=2, y=5, w=18)
+    except:
         pdf.rect(2, 5, 18, 18)
 
-    # 3. Vẽ text
+    # 4. Vẽ Tên sản phẩm (Tự động điều chỉnh Font chữ nếu tên quá dài)
+    # Nếu tên dài hơn 50 ký tự, hạ font xuống 8 để tránh tràn
+    font_size = 10 if len(item_name) < 50 else 8
+    pdf.set_font(current_font, "", font_size)
     pdf.set_xy(23, 5)
-    pdf.multi_cell(52, 5, item_name)
+    # Giới hạn chiều cao multi_cell để không đẩy nội dung xuống quá sâu
+    pdf.multi_cell(52, 4.5, item_name, align="L")
     
+    # 5. Vẽ Mã Label (Ép vị trí cố định sát mép dưới)
     pdf.set_font(current_font, "", 8)
-    pdf.set_xy(23, 22)
-    pdf.cell(52, 5, f"Ma: {label_code}")
+    pdf.set_xy(23, 23) # Vị trí y cố định để không bị đẩy mất
+    pdf.cell(52, 5, f"Mã: {label_code}", align="L")
 
-    # 4. QR Code
+    # 6. QR Code (Vị trí x=78 cố định bên phải)
     qr = qrcode.QRCode(version=1, box_size=10, border=1)
     qr.add_data(label_code)
     qr.make(fit=True)
     qr_img = qr.make_image(fill_color="black", back_color="white")
-    
-    # Chuyển QR sang bytes
     qr_io = BytesIO()
     qr_img.save(qr_io, format='PNG')
-    pdf.image(qr_io.getvalue(), x=78, y=5, w=20) # Sử dụng .getvalue() để lấy bytes
+    pdf.image(qr_io.getvalue(), x=78, y=4, w=22)
 
-    # 5. Xuất và Upload
-    output_pdf = pdf.output()
-    # fpdf2 có thể trả về bytearray, ta ép về bytes thuần túy cho chắc chắn
-    if isinstance(output_pdf, bytearray):
-        output_pdf = bytes(output_pdf)
+    # 7. Xuất và Upload
+    output_pdf = bytes(pdf.output())
+    bucket = storage_client.bucket(BUCKET_NAME)
+    blob = bucket.blob(f"test_labels/{label_code}.pdf")
+    blob.upload_from_string(output_pdf, content_type="application/pdf")
     
-    blob_path = f"test_labels/{label_code}.pdf"
-    target_blob = storage_client.bucket(BUCKET_NAME).blob(blob_path)
-    target_blob.upload_from_string(output_pdf, content_type="application/pdf")
-    
-    return f"Uploaded: {blob_path}"
+    return f"Success: 1 page PDF created for {label_code}"
 
 @app.route('/generate-label', methods=['POST'])
 def run_service():
