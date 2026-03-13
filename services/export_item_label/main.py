@@ -4,104 +4,139 @@ from flask import Flask, request, jsonify
 from fpdf import FPDF
 from io import BytesIO
 from google.cloud import storage
+from sqlalchemy import create_engine, text
 
 app = Flask(__name__)
 storage_client = storage.Client()
 BUCKET_NAME = "item_label"
 
-def generate_complex_label(data):
-    item_name = str(data.get("item_name", "N/A"))
-    label_code = str(data.get("label_code", "UNKNOWN"))
-    lot_number = str(data.get("lot_number", "N/A"))
+# Cấu hình engine kết nối Cloud SQL
+engine = create_engine(f"postgresql+pg8000://{os.environ.get('DB_USER')}:{os.environ.get('DB_PASS')}@/{os.environ.get('DB_NAME')}?unix_sock=/cloudsql/{os.environ.get('INSTANCE_CONNECTION_NAME')}/.s.PGSQL.5432")
 
+def generate_complex_label(qr_content, title_text, fields_data):
     pdf = FPDF(unit="mm", format=(100, 30))
     pdf.set_margins(1, 1, 1)
     pdf.set_auto_page_break(auto=False)
     pdf.add_page()
     
     curr_dir = os.path.dirname(os.path.abspath(__file__))
-    font_main = "Arial"
-    font_logo = "Arial"
-    
-    if os.path.exists(os.path.join(curr_dir, "Roboto-Regular.ttf")):
-        pdf.add_font("Roboto", "", os.path.join(curr_dir, "Roboto-Regular.ttf"))
-        pdf.add_font("Roboto", "B", os.path.join(curr_dir, "Roboto-Bold.ttf"))
-        pdf.add_font("LogoFont", "", os.path.join(curr_dir, "Conthrax-SemiBold.otf"))
-        font_main = "Roboto"
-        font_logo = "LogoFont"
+    pdf.add_font("Roboto", "", os.path.join(curr_dir, "Roboto-Regular.ttf"))
+    pdf.add_font("Roboto", "B", os.path.join(curr_dir, "Roboto-Bold.ttf"))
+    pdf.add_font("LogoFont", "", os.path.join(curr_dir, "Conthrax-SemiBold.otf"))
 
-    # --- THIẾT LẬP THÔNG SỐ HÀNG 1 ---
-    h_row1 = 14
-    y_base = 1
-
-    # Vẽ Khung và Lưới
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
-    pdf.rect(1, 1, 98, 28)        
-    pdf.line(70, 1, 70, 29)       
-    pdf.line(1, 15, 70, 15)       
-    pdf.line(1, 22, 70, 22)       
-    pdf.line(35, 15, 35, 22)      
+    pdf.rect(1, 1, 98, 28)        # Border bao quanh tem
+    pdf.line(70, 1, 70, 29)       # Vách ngăn cột QR
 
-    # 1. TÍNH TOÁN ĐỘ RỘNG LOGO ĐỂ TRÁNH ĐÈ
-    pdf.set_font(font_logo, "", 10)
-    logo_text = "DEWOO"
-    logo_width = pdf.get_string_width(logo_text) + 2 # Cộng thêm 2mm lề phải của logo
-    
-    # Vẽ Logo căn giữa dọc
-    pdf.set_xy(2, y_base + 4) 
-    pdf.cell(logo_width, 6, logo_text, align="L")
+    # --- HÀNG 1: LOGO & TITLE ---
+    pdf.set_font("LogoFont", "", 10)
+    pdf.set_xy(2, 5) 
+    pdf.cell(15, 6, "DEWOO", align="L")
 
-    # 2. VẼ NAME BÊN CẠNH LOGO (DÙNG TỌA ĐỘ X ĐỘNG)
-    pdf.set_font(font_main, "B", 8.5)
-    
-    # Tọa độ x của name bắt đầu sau logo
-    x_name = 2 + logo_width + 1 # x gốc + độ rộng logo + 1mm khoảng cách
-    # Chiều rộng còn lại cho name (đến vách ngăn x=70)
-    w_name = 70 - x_name - 1 
+    pdf.set_font("Roboto", "B", 8.5)
+    pdf.set_xy(18, 2)
+    pdf.multi_cell(51, 4, title_text, align="L")
 
-    line_height = 4
-    # Ước tính chiều cao để căn giữa dọc
-    str_w = pdf.get_string_width(item_name)
-    num_lines = (str_w // w_name) + 1
-    total_text_height = num_lines * line_height
-    y_name_centered = y_base + (h_row1 - total_text_height) / 2
-    
-    pdf.set_xy(x_name, max(y_name_centered, 2))
-    pdf.multi_cell(w_name, line_height, item_name, align="L")
+    # --- LOGIC GRID DYNAMIC (HÀNG 2 & 3) ---
+    y_starts = [15, 22]
+    h_row = 7
+    total_fields = len(fields_data)
 
-    # --- CÁC PHẦN CÒN LẠI GIỮ NGUYÊN ---
-    pdf.set_font(font_main, "", 7)
-    y_h2 = 15
-    h_h2 = 7
-    pdf.set_xy(2, y_h2)
-    pdf.cell(10, h_h2, "Mã SP:", align="L")
-    pdf.set_font(font_main, "B", 7)
-    pdf.cell(22, h_h2, label_code, align="R")
-    
-    pdf.set_font(font_main, "", 7)
-    pdf.set_xy(36, y_h2)
-    pdf.cell(10, h_h2, "Số lô:", align="L")
-    pdf.set_font(font_main, "B", 7)
-    pdf.cell(23, h_h2, lot_number, align="R")
+    # Chỉ xử lý nếu fields_data có dữ liệu
+    if total_fields > 0:
+        for i in range(min(total_fields, 4)):
+            field = fields_data[i]
+            row_idx = i // 2
+            col_idx = i % 2
+            y_pos = y_starts[row_idx]
+            
+            # Logic Merge: Hàng 2 merge nếu có 1 field, Hàng 3 merge nếu có 3 fields
+            is_merged = (total_fields == 1 and i == 0) or (total_fields == 3 and i == 2)
+            
+            if is_merged:
+                x_pos = 1
+                width_cell = 69
+                pdf.line(1, y_pos, 70, y_pos)
+            else:
+                x_pos = 1 if col_idx == 0 else 35
+                width_cell = 34
+                pdf.line(1, y_pos, 70, y_pos)
+                if col_idx == 1: pdf.line(35, y_pos, 35, y_pos + h_row)
 
-    qr_data = qrcode.make(label_code)
+            pdf.set_font("Roboto", "", 7)
+            pdf.set_xy(x_pos + 1, y_pos)
+            pdf.cell(12, h_row, field.get("label", ""), align="L")
+            
+            pdf.set_font("Roboto", "B", 7)
+            pdf.set_xy(x_pos + 13, y_pos)
+            pdf.cell(width_cell - 14, h_row, str(field.get("value", "")), align="R")
+            
+            if is_merged and total_fields == 1: break
+
+    # --- CỘT 3: MÃ QR ---
     qr_io = BytesIO()
-    qr_data.save(qr_io, format='PNG')
-    pdf.image(qr_io.getvalue(), x=71, y=1.5, w=27)
+    qrcode.make(qr_content).save(qr_io, format='PNG')
+    pdf.image(qr_io.getvalue(), x=70.5, y=1.5, w=27)
 
-    blob_path = f"test_labels/{label_code}.pdf"
-    storage_client.bucket(BUCKET_NAME).blob(blob_path).upload_from_string(
-        bytes(pdf.output()), content_type="application/pdf"
-    )
-    return blob_path
+    return pdf.output()
 
-@app.route('/generate-label', methods=['POST'])
-def run_service():
+@app.route('/generate-gr-labels', methods=['POST'])
+def process_gr_webhook():
+    """
+    PAYLOAD MẪU TỪ APPSHEET BOT:
+    {
+       "gr_id": "<<[id]>>",
+       "dynamic_fields": [
+          {"label": "Mã SP:", "value": "<<[item_id].[item_code]>>"},
+          {"label": "Số lô:", "value": "<<[lot_id]>>"}
+       ]
+    }
+    """
     data = request.get_json(silent=True) or {}
+    gr_id = data.get("gr_id") 
+    fields_to_print = data.get("dynamic_fields", []) # Mặc định là list trống nếu ko truyền
+
     try:
-        path = generate_complex_label(data)
-        return jsonify({"status": "success", "path": path}), 200
+        with engine.connect() as conn:
+            if gr_id:
+                # Kịch bản A: Có gr_id -> Tìm tất cả chi tiết phiếu nhập
+                query = text("""
+                    SELECT grd.item_id, i.name, grd.lot_id
+                    FROM public.goods_receipt_detail grd
+                    JOIN public.item i ON grd.item_id = i.id
+                    WHERE grd.parent_id = :gr_id
+                """)
+                results = conn.execute(query, {"gr_id": gr_id}).fetchall()
+            else:
+                # Kịch bản B: Không có gr_id -> In tem lẻ từ thông tin đính kèm
+                results = [data]
+
+            for row in results:
+                # 1. Trích xuất thông tin
+                item_id = row.item_id if gr_id else data.get("item_id")
+                lot_id = row.lot_id if gr_id else data.get("lot_id")
+                item_name = row.name if gr_id else data.get("item_name", "N/A")
+
+                # 2. Tạo bản ghi label mới trong Cloud SQL
+                ins_q = text("""
+                    INSERT INTO public.item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
+                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', NOW()) RETURNING id
+                """)
+                res = conn.execute(ins_q, {"i_id": item_id, "gr_id": gr_id, "lot_id": lot_id})
+                label_id = res.fetchone()[0]
+
+                # 3. Tạo PDF (Sử dụng fields_to_print từ request, có thể trống)
+                pdf_content = generate_complex_label(label_id, item_name, fields_to_print)
+                
+                # 4. Lưu vào Cloud Storage
+                blob_name = f"labels/{label_id}.pdf"
+                storage_client.bucket(BUCKET_NAME).blob(blob_name).upload_from_string(
+                    bytes(pdf_content), content_type="application/pdf"
+                )
+            
+            conn.commit()
+        return jsonify({"status": "success", "count": len(results)}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
