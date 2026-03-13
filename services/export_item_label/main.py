@@ -43,37 +43,36 @@ def generate_complex_label(data):
 
         pdf.set_font(current_font, "B", 8.5)
         pdf.set_xy(20, 2)
-        pdf.multi_cell(49, 4, item_name, align="L")
+        # Giảm chiều rộng multi_cell xuống 48mm để an toàn
+        pdf.multi_cell(48, 4, item_name, align="L")
 
-        # --- HÀNG 2: MÃ SP & SỐ LÔ (Chia cột nội bộ) ---
-        # Tọa độ y bắt đầu hàng 2 là 21, chiều cao hàng là 8mm
-        y_start = 21
-        h_row = 8
+        # --- HÀNG 2: MÃ SP & SỐ LÔ (Đưa lên cao - y=16) ---
+        y_technical = 16 # Tọa độ y mới, đưa lên gần hàng 1
+        h_row = 7        # Chiều cao hàng kỹ thuật
         
         pdf.set_draw_color(0, 0, 0)
         pdf.set_line_width(0.2)
-        pdf.rect(1, y_start, 69, h_row) # Border bao ngoài
-        pdf.line(35, y_start, 35, y_start + h_row) # Vạch chia dọc chính giữa
+        pdf.rect(1, y_technical, 69, h_row) # Border bao quanh
+        pdf.line(35, y_technical, 35, y_technical + h_row) # Vạch chia dọc
 
         pdf.set_font(current_font, "", 7)
 
-        # --- Phân chia nội bộ ô MÃ SP (x=1 đến 35) ---
-        # Nhãn "Mã SP:" canh trái
-        pdf.set_xy(2, y_start)
+        # Ô Mã sản phẩm nội bộ
+        pdf.set_xy(2, y_technical)
         pdf.cell(10, h_row, "Mã SP:", align="L")
-        # Giá trị label_code canh phải trong phần còn lại của ô
-        pdf.set_xy(12, y_start)
+        pdf.set_xy(12, y_technical)
         pdf.cell(22, h_row, label_code, align="R")
 
-        # --- Phân chia nội bộ ô SỐ LÔ (x=35 đến 70) ---
-        # Nhãn "Số lô:" canh trái
-        pdf.set_xy(36, y_start)
+        # Ô Số lô nội bộ
+        pdf.set_xy(36, y_technical)
         pdf.cell(10, h_row, "Số lô:", align="L")
-        # Giá trị lot_number canh phải trong phần còn lại của ô
-        pdf.set_xy(46, y_start)
+        pdf.set_xy(46, y_technical)
         pdf.cell(23, h_row, lot_number, align="R")
 
-        # --- CỘT 3: MÃ QR ---
+        # --- HÀNG 3: TRỐNG (Dưới y=23) ---
+        # Phần này hiện tại để trống, bạn có thể thêm text vào đây sau này.
+
+        # --- CỘT 3: MÃ QR (Bên phải) ---
         qr = qrcode.QRCode(version=1, box_size=10, border=1)
         qr.add_data(label_code)
         qr.make(fit=True)
