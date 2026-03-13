@@ -4,7 +4,7 @@ steps:
       - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/export_item_label_service:$SHORT_SHA
       - --dockerfile=Dockerfile
       - --context=dir://services/export_item_label
-      - --cache=true
+      - --cache=false
 
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud

@@ -82,15 +82,10 @@ def run_service():
         return "Error: No JSON data received", 400
         
     try:
-        # Thực hiện logic
         generate_and_upload(data)
-        
-        # TRẢ VỀ TEXT ĐƠN GIẢN (Không trả về Link, không trả về PDF)
-        return "SUCCESS: File exported to Cloud Storage", 200
-        
+        return "PHIEN BAN MOI DA CHAY - KIEM TRA STORAGE", 200 # Thay đổi text này
     except Exception as e:
-        # Chỉ trả về text của lỗi để tránh lỗi convert JSON
-        return f"System Error: {str(e)}", 500
+        return f"Loi he thong: {type(e).__name__}", 500
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
