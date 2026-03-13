@@ -14,13 +14,11 @@ def generate_complex_label(data):
     label_code = str(data.get("label_code", "UNKNOWN"))
     lot_number = str(data.get("lot_number", "N/A"))
 
-    # 1. Khởi tạo PDF (100x30mm)
     pdf = FPDF(unit="mm", format=(100, 30))
     pdf.set_margins(1, 1, 1)
     pdf.set_auto_page_break(auto=False)
     pdf.add_page()
     
-    # 2. Quản lý Fonts
     curr_dir = os.path.dirname(os.path.abspath(__file__))
     font_main = "Arial"
     font_logo = "Arial"
@@ -33,49 +31,49 @@ def generate_complex_label(data):
         font_logo = "LogoFont"
 
     # --- THIẾT LẬP THÔNG SỐ HÀNG 1 ---
-    h_row1 = 14  # Chiều cao hàng 1 (từ y=1 đến y=15)
-    y_base = 1   # Điểm bắt đầu y của hàng 1
+    h_row1 = 14
+    y_base = 1
 
-    # 3. Vẽ Khung và Lưới
+    # Vẽ Khung và Lưới
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
-    pdf.rect(1, 1, 98, 28)        # Border ngoài
-    pdf.line(70, 1, 70, 29)       # Vách ngăn dọc QR
-    pdf.line(1, 15, 70, 15)       # Ngang chia Hàng 1 và 2
-    pdf.line(1, 22, 70, 22)       # Ngang chia Hàng 2 và 3
-    pdf.line(35, 15, 35, 22)      # Dọc chia Mã SP và Lô
+    pdf.rect(1, 1, 98, 28)        
+    pdf.line(70, 1, 70, 29)       
+    pdf.line(1, 15, 70, 15)       
+    pdf.line(1, 22, 70, 22)       
+    pdf.line(35, 15, 35, 22)      
 
-    # --- CĂN GIỮ LOGO THEO CHIỀU DỌC ---
-    # Logo cao khoảng 6mm, để căn giữa ô 14mm: y = y_base + (14 - 6)/2 = 5
+    # 1. TÍNH TOÁN ĐỘ RỘNG LOGO ĐỂ TRÁNH ĐÈ
     pdf.set_font(font_logo, "", 10)
+    logo_text = "DEWOO"
+    logo_width = pdf.get_string_width(logo_text) + 2 # Cộng thêm 2mm lề phải của logo
+    
+    # Vẽ Logo căn giữa dọc
     pdf.set_xy(2, y_base + 4) 
-    pdf.cell(15, 6, "DEWOO", align="L")
+    pdf.cell(logo_width, 6, logo_text, align="L")
 
-    # --- CĂN GIỮ NAME THEO CHIỀU DỌC ---
+    # 2. VẼ NAME BÊN CẠNH LOGO (DÙNG TỌA ĐỘ X ĐỘNG)
     pdf.set_font(font_main, "B", 8.5)
+    
+    # Tọa độ x của name bắt đầu sau logo
+    x_name = 2 + logo_width + 1 # x gốc + độ rộng logo + 1mm khoảng cách
+    # Chiều rộng còn lại cho name (đến vách ngăn x=70)
+    w_name = 70 - x_name - 1 
+
     line_height = 4
-    # Tính toán độ dài text để biết bao nhiêu dòng (chiều rộng ô là 50mm)
-    # multi_cell không trả về số dòng trực tiếp, nên ta dùng phương pháp tính tương đối
-    # Hoặc đơn giản là dùng cơ chế của FPDF2 để tính chiều cao của chuỗi
-    text_height = pdf.get_string_width(item_name) # Đây là chiều dài 1 dòng
-    
-    # Ước tính số dòng (Rộng 50mm)
-    num_lines = (pdf.get_string_width(item_name) // 48) + 1
+    # Ước tính chiều cao để căn giữa dọc
+    str_w = pdf.get_string_width(item_name)
+    num_lines = (str_w // w_name) + 1
     total_text_height = num_lines * line_height
-    
-    # Tính y để căn giữa: y = y_base + (h_row1 - total_text_height) / 2
     y_name_centered = y_base + (h_row1 - total_text_height) / 2
-    # Đảm bảo y không quá thấp
-    y_name_centered = max(y_name_centered, 2) 
+    
+    pdf.set_xy(x_name, max(y_name_centered, 2))
+    pdf.multi_cell(w_name, line_height, item_name, align="L")
 
-    pdf.set_xy(18, y_name_centered)
-    pdf.multi_cell(50, line_height, item_name, align="L")
-
-    # --- HÀNG 2: MÃ SP & SỐ LÔ (Căn giữa dọc ô 7mm) ---
+    # --- CÁC PHẦN CÒN LẠI GIỮ NGUYÊN ---
     pdf.set_font(font_main, "", 7)
     y_h2 = 15
     h_h2 = 7
-    
     pdf.set_xy(2, y_h2)
     pdf.cell(10, h_h2, "Mã SP:", align="L")
     pdf.set_font(font_main, "B", 7)
@@ -87,13 +85,11 @@ def generate_complex_label(data):
     pdf.set_font(font_main, "B", 7)
     pdf.cell(23, h_h2, lot_number, align="R")
 
-    # --- CỘT QR CODE ---
     qr_data = qrcode.make(label_code)
     qr_io = BytesIO()
     qr_data.save(qr_io, format='PNG')
     pdf.image(qr_io.getvalue(), x=71, y=1.5, w=27)
 
-    # 4. Xuất và Upload
     blob_path = f"test_labels/{label_code}.pdf"
     storage_client.bucket(BUCKET_NAME).blob(blob_path).upload_from_string(
         bytes(pdf.output()), content_type="application/pdf"
