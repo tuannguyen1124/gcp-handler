@@ -1,0 +1,27 @@
+steps:
+  # Bước 1: Build Docker Image
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["build", "-t", "gcr.io/$PROJECT_ID/label-generator:$COMMIT_SHA", "."]
+
+  # Bước 2: Push Image lên Container Registry
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "gcr.io/$PROJECT_ID/label-generator:$COMMIT_SHA"]
+
+  # Bước 3: Triển khai lên Cloud Run
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: gcloud
+    args:
+      - "run"
+      - "deploy"
+      - "label-generator" # Tên service trên Cloud Run
+      - "--image"
+      - "gcr.io/$PROJECT_ID/label-generator:$COMMIT_SHA"
+      - "--region"
+      - "asia-southeast1" # Thay đổi vùng nếu cần
+      - "--platform"
+      - "managed"
+      - "--allow-unauthenticated"
+
+# Tùy chọn: Lưu trữ Image đã build
+images:
+  - "gcr.io/$PROJECT_ID/label-generator:$COMMIT_SHA"

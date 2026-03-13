@@ -1,0 +1,6 @@
+flask
+fpdf2
+qrcode
+pillow
+google-cloud-storage
+gunicorn
