@@ -24,58 +24,62 @@ def generate_complex_label(data):
         # Xử lý Font
         current_dir = os.path.dirname(os.path.abspath(__file__))
         font_path = os.path.join(current_dir, "Roboto-Regular.ttf")
-        if os.path.exists(font_path):
+        font_path_b = os.path.join(current_dir, "Roboto-Bold.ttf")
+        
+        if os.path.exists(font_path) and os.path.exists(font_path_b):
             pdf.add_font("Roboto", "", font_path)
-            pdf.add_font("Roboto", "B", font_path)
+            pdf.add_font("Roboto", "B", font_path_b)
             current_font = "Roboto"
         else:
             current_font = "Arial"
 
-        # --- HÀNG 1: LOGO & NAME (y=1 đến y=15) ---
-        
-        # Logo nằm sát lề trái (x=1)
+        # --- HÀNG 1: LOGO & NAME ---
         try:
             bucket = storage_client.bucket(BUCKET_NAME)
             logo_blob = bucket.blob("dewoo_logo.png")
             pdf.image(logo_blob.download_as_bytes(), x=1, y=2, w=18)
         except:
-            pdf.rect(1, 2, 18, 10) # Placeholder nếu thiếu logo
+            pdf.rect(1, 2, 18, 10)
 
-        # Name: Bold, giảm size (còn 8.5), nằm bên phải logo
         pdf.set_font(current_font, "B", 8.5)
         pdf.set_xy(20, 2)
-        # Giới hạn chiều rộng 50mm để không đè QR
-        pdf.multi_cell(50, 4, item_name, align="L")
+        pdf.multi_cell(49, 4, item_name, align="L")
 
-        # --- HÀNG 2: BORDER CHO MÃ SP & SỐ LÔ (y=16 đến y=29) ---
+        # --- HÀNG 2: MÃ SP & SỐ LÔ (Chia cột nội bộ) ---
+        # Tọa độ y bắt đầu hàng 2 là 21, chiều cao hàng là 8mm
+        y_start = 21
+        h_row = 8
         
-        # Vẽ Border đen cho hàng thứ 2 (x từ 1 đến 70, y từ 16 đến 29)
         pdf.set_draw_color(0, 0, 0)
         pdf.set_line_width(0.2)
-        pdf.rect(1, 16, 69, 13) # Border bao quanh mã SP và lô
-        pdf.line(35, 16, 35, 29) # Kẻ dọc chia đôi ô Mã SP và Số lô
+        pdf.rect(1, y_start, 69, h_row) # Border bao ngoài
+        pdf.line(35, y_start, 35, y_start + h_row) # Vạch chia dọc chính giữa
 
-        # Giảm size chữ cho Mã SP và Số lô (size 7)
         pdf.set_font(current_font, "", 7)
-        
-        # Ô Mã sản phẩm
-        pdf.set_xy(2, 16)
-        pdf.cell(33, 13, f"Mã SP: {label_code}", align="L")
-        
-        # Ô Số lô
-        pdf.set_xy(36, 16)
-        pdf.cell(33, 13, f"Số lô: {lot_number}", align="L")
 
-        # --- CỘT 3: MÃ QR (Chiếm toàn bộ bên phải) ---
-        
+        # --- Phân chia nội bộ ô MÃ SP (x=1 đến 35) ---
+        # Nhãn "Mã SP:" canh trái
+        pdf.set_xy(2, y_start)
+        pdf.cell(10, h_row, "Mã SP:", align="L")
+        # Giá trị label_code canh phải trong phần còn lại của ô
+        pdf.set_xy(12, y_start)
+        pdf.cell(22, h_row, label_code, align="R")
+
+        # --- Phân chia nội bộ ô SỐ LÔ (x=35 đến 70) ---
+        # Nhãn "Số lô:" canh trái
+        pdf.set_xy(36, y_start)
+        pdf.cell(10, h_row, "Số lô:", align="L")
+        # Giá trị lot_number canh phải trong phần còn lại của ô
+        pdf.set_xy(46, y_start)
+        pdf.cell(23, h_row, lot_number, align="R")
+
+        # --- CỘT 3: MÃ QR ---
         qr = qrcode.QRCode(version=1, box_size=10, border=1)
         qr.add_data(label_code)
         qr.make(fit=True)
         qr_img = qr.make_image(fill_color="black", back_color="white")
-        
         qr_io = BytesIO()
         qr_img.save(qr_io, format='PNG')
-        # QR Code đặt sát lề phải, kích thước 28mm cho dễ quét
         pdf.image(qr_io.getvalue(), x=71, y=1, w=28)
 
         # --- XUẤT VÀ UPLOAD ---
