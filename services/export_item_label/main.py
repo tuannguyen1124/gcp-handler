@@ -108,4 +108,62 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
     return pdf.output()
 
-# Các phần process_webhook và __main__ giữ nguyên như cũ...
+@app.route('/generate-labels', methods=['POST'])
+def process_webhook():
+    """ 
+    trường hợp không truyền gr_id vào request có nghĩa là tem này thuộc loại SX (SX) hoặc NKTP (nhập kho thành phẩm)
+ 
+    2 trường hợp này sẽ xử lý sau, tem của 2 trường hợp này sẽ sinh ra sau khi qc 
+    """
+    data = request.get_json(silent=True) or {}
+    gr_id = data.get("gr_id") 
+    now_local = datetime.now(local_tz)
+
+    if not gr_id:
+        return jsonify({"status": "info", "message": "No gr_id"}), 200
+
+    try:
+        with engine.begin() as conn:
+            query_details = sqlalchemy.text("""
+                SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
+                FROM goods_receipt_detail grd
+                JOIN item i ON grd.item_id = i.id
+                WHERE grd.parent_id = :gr_id
+            """)
+            details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
+
+            for row in details:
+                # Tạo Lot
+                new_lot_id = conn.execute(sqlalchemy.text("""
+                    INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
+                    VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC') RETURNING id
+                """), {"i_id": row.item_id, "qty": row.delivered_quantity, "now": now_local}).fetchone()[0]
+
+                # Update GR Detail
+                conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"),
+                             {"lot_id": new_lot_id, "id": row.id})
+
+                # Tạo Label
+                label_id = conn.execute(sqlalchemy.text("""
+                    INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
+                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now) RETURNING id
+                """), {"i_id": row.item_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
+
+                # Fields hiển thị
+                dynamic_fields = [
+                    {"label": "Mã SP:", "value": row.item_id},
+                    {"label": "Số lô:", "value": new_lot_id},
+                    {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
+                ]
+
+                pdf_content = generate_complex_label(label_id, row.item_name, dynamic_fields)
+                storage_client.bucket(BUCKET_NAME).blob(f"labels/{label_id}.pdf").upload_from_string(
+                    bytes(pdf_content), content_type="application/pdf"
+                )
+            
+        return jsonify({"status": "success", "gr_id": gr_id}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
