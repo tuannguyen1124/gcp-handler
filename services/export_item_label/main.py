@@ -110,6 +110,11 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
 @app.route('/generate-labels', methods=['POST'])
 def process_webhook():
+    """ 
+    trường hợp không truyền gr_id vào request có nghĩa là tem này thuộc loại SX (SX) hoặc NKTP (nhập kho thành phẩm)
+ 
+    2 trường hợp này sẽ xử lý sau, tem của 2 trường hợp này sẽ sinh ra sau khi qc 
+    """
     data = request.get_json(silent=True) or {}
     gr_id = data.get("gr_id") 
     now_local = datetime.now(local_tz)
