@@ -1,22 +1,20 @@
 steps:
-  # Bước 1: Build Docker Image bằng Kaniko
   - name: "gcr.io/kaniko-project/executor"
     args:
-      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/export_item_label_service:$SHORT_SHA
+      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/create_po_service:$SHORT_SHA
       - --dockerfile=Dockerfile
-      - --context=dir://services/export_item_label
+      - --context=dir://services/create_po
       - --cache=true
       - --cache-ttl=24h
-
   # Bước 2: Deploy lên Cloud Run
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: gcloud
     args:
       - "run"
       - "deploy"
-      - "export-item-label-service"
+      - "create-po-service"
       - "--image"
-      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/export_item_label_service:$SHORT_SHA"
+      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/create_po_service:$SHORT_SHA"
       - "--region"
       - "asia-southeast1"
       - "--platform"
@@ -26,7 +24,6 @@ steps:
       - "--set-env-vars"
       - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root"
       - "--set-secrets"
-      # Giữ nguyên các secrets để kết nối DB và AppSheet API
       - "DB_PASS=DB_PASS:latest,DB_USER=DB_USER:latest,DB_NAME=DB_NAME:latest,APPSHEET_SECRET=APPSHEET_SECRET_ACCESS_KEY:latest"
       - "--allow-unauthenticated"
       - "--quiet"
