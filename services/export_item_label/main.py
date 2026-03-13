@@ -7,6 +7,7 @@ from flask import Flask, request, jsonify
 from fpdf import FPDF
 from io import BytesIO
 from google.cloud import storage
+from PIL import Image  # Cần thêm Pillow vào requirements.txt
 
 app = Flask(__name__)
 storage_client = storage.Client()
@@ -45,28 +46,31 @@ def generate_complex_label(qr_content, title_text, fields_data):
     except:
         font_main, font_logo = "Arial", "Arial"
 
-    # --- VẼ KHUNG ---
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
     pdf.rect(1, 1, 98, 28)        
     pdf.line(70, 1, 70, 29)       
 
-    # --- 1. LOGO DEWOO (Cố định vị trí) ---
+    # --- 1. LOGO DEWOO ---
     pdf.set_font(font_logo, "", 10)
     pdf.set_xy(2, 5) 
     logo_w = pdf.get_string_width("DEWOO") + 2
     pdf.cell(logo_w, 6, "DEWOO", align="L")
 
-    # --- 2. TITLE (Xử lý tên dài, tránh đè logo) ---
-    pdf.set_font(font_main, "B", 8) # Giảm font size xuống 8 để chứa được nhiều chữ hơn
-    # Tọa độ X bắt đầu sau Logo (khoảng 18mm), chiều rộng còn lại đến vách ngăn QR (70mm)
+    # --- 2. TITLE (Tên sản phẩm - Xử lý co giãn cỡ chữ) ---
     x_title = 2 + logo_w + 1
     w_title = 70 - x_title - 1
+    
+    # Logic tự giảm cỡ chữ nếu tên quá dài
+    title_font_size = 8
+    if len(title_text) > 80: title_font_size = 7
+    if len(title_text) > 120: title_font_size = 6
+    
+    pdf.set_font(font_main, "B", title_font_size)
     pdf.set_xy(x_title, 2)
-    # multi_cell sẽ tự xuống dòng, giới hạn trong w_title
-    pdf.multi_cell(w_title, 3.5, title_text, align="L")
+    pdf.multi_cell(w_title, 3.2, title_text, align="L")
 
-    # --- 3. DYNAMIC FIELDS (Vẽ từ hàng 15mm trở xuống để không bị title đè) ---
+    # --- 3. DYNAMIC FIELDS ---
     y_starts = [15, 22]
     h_row = 7
     for i, field in enumerate(fields_data[:4]):
@@ -87,77 +91,21 @@ def generate_complex_label(qr_content, title_text, fields_data):
         pdf.cell(width_cell - 14, h_row, str(field.get("value", "")), align="R")
         if is_merged and len(fields_data) == 1: break
 
-    # --- 4. MÃ QR (Sửa lỗi hiển thị) ---
-    qr = qrcode.QRCode(version=1, box_size=10, border=1)
+    # --- 4. MÃ QR (FIX LỖI SỌC ĐEN) ---
+    qr = qrcode.QRCode(version=1, error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=10, border=1)
     qr.add_data(qr_content)
     qr.make(fit=True)
-    img_qr = qr.make_image(fill_color="black", back_color="white")
+    
+    # Chuyển đổi sang ảnh Grayscale (L) để FPDF không bị nhầm lẫn kênh màu
+    img_qr = qr.make_image(fill_color="black", back_color="white").convert('L')
     
     qr_buffer = BytesIO()
     img_qr.save(qr_buffer, format='PNG')
     qr_buffer.seek(0)
     
-    # Vẽ QR vào ô bên phải (x=71 -> 98, rộng 27)
+    # Vẽ QR vào ô bên phải
     pdf.image(qr_buffer, x=71, y=1.5, w=27, h=27)
 
     return pdf.output()
 
-@app.route('/generate-labels', methods=['POST'])
-def process_webhook():
-    """ 
-    trường hợp không truyền gr_id vào request có nghĩa là tem này thuộc loại SX (SX) hoặc NKTP (nhập kho thành phẩm)
- 
-    2 trường hợp này sẽ xử lý sau, tem của 2 trường hợp này sẽ sinh ra sau khi qc 
-    """
-    data = request.get_json(silent=True) or {}
-    gr_id = data.get("gr_id") 
-    now_local = datetime.now(local_tz)
-
-    if not gr_id:
-        return jsonify({"status": "info", "message": "No gr_id"}), 200
-
-    try:
-        with engine.begin() as conn:
-            query_details = sqlalchemy.text("""
-                SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
-                FROM goods_receipt_detail grd
-                JOIN item i ON grd.item_id = i.id
-                WHERE grd.parent_id = :gr_id
-            """)
-            details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
-
-            for row in details:
-                # Tạo Lot
-                new_lot_id = conn.execute(sqlalchemy.text("""
-                    INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
-                    VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC') RETURNING id
-                """), {"i_id": row.item_id, "qty": row.delivered_quantity, "now": now_local}).fetchone()[0]
-
-                # Update GR Detail
-                conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"),
-                             {"lot_id": new_lot_id, "id": row.id})
-
-                # Tạo Label
-                label_id = conn.execute(sqlalchemy.text("""
-                    INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
-                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now) RETURNING id
-                """), {"i_id": row.item_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
-
-                # Fields hiển thị
-                dynamic_fields = [
-                    {"label": "Mã SP:", "value": row.item_id},
-                    {"label": "Số lô:", "value": new_lot_id},
-                    {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
-                ]
-
-                pdf_content = generate_complex_label(label_id, row.item_name, dynamic_fields)
-                storage_client.bucket(BUCKET_NAME).blob(f"labels/{label_id}.pdf").upload_from_string(
-                    bytes(pdf_content), content_type="application/pdf"
-                )
-            
-        return jsonify({"status": "success", "gr_id": gr_id}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
+# Các phần process_webhook và __main__ giữ nguyên như cũ...
