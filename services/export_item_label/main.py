@@ -7,7 +7,7 @@ from google.cloud import storage
 
 @app.route('/generate-label', methods=['POST'])
 def run_service():
-  url = generate_complex_label(data)
+  url = generate_complex_label()
   return jsonify({"pdf_url": url}), 200
 
 def generate_complex_label():
