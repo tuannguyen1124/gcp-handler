@@ -1,5 +1,7 @@
 import os
 import qrcode
+import pytz
+from datetime import datetime
 from flask import Flask, request, jsonify
 from fpdf import FPDF
 from io import BytesIO
@@ -10,24 +12,29 @@ app = Flask(__name__)
 storage_client = storage.Client()
 BUCKET_NAME = "item_label"
 
-# Cấu hình engine kết nối Cloud SQL
+# Cấu hình Múi giờ
+local_tz = pytz.timezone('Asia/Bangkok')
+
+# Cấu hình DB
 engine = create_engine(f"postgresql+pg8000://{os.environ.get('DB_USER')}:{os.environ.get('DB_PASS')}@/{os.environ.get('DB_NAME')}?unix_sock=/cloudsql/{os.environ.get('INSTANCE_CONNECTION_NAME')}/.s.PGSQL.5432")
 
 def generate_complex_label(qr_content, title_text, fields_data):
+    """Hàm vẽ PDF tem 100x30mm"""
     pdf = FPDF(unit="mm", format=(100, 30))
     pdf.set_margins(1, 1, 1)
     pdf.set_auto_page_break(auto=False)
     pdf.add_page()
     
     curr_dir = os.path.dirname(os.path.abspath(__file__))
+    # Đảm bảo các file font này tồn tại trong thư mục dịch vụ
     pdf.add_font("Roboto", "", os.path.join(curr_dir, "Roboto-Regular.ttf"))
     pdf.add_font("Roboto", "B", os.path.join(curr_dir, "Roboto-Bold.ttf"))
     pdf.add_font("LogoFont", "", os.path.join(curr_dir, "Conthrax-SemiBold.otf"))
 
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
-    pdf.rect(1, 1, 98, 28)        # Border bao quanh tem
-    pdf.line(70, 1, 70, 29)       # Vách ngăn cột QR
+    pdf.rect(1, 1, 98, 28)        
+    pdf.line(70, 1, 70, 29)       
 
     # --- HÀNG 1: LOGO & TITLE ---
     pdf.set_font("LogoFont", "", 10)
@@ -38,20 +45,17 @@ def generate_complex_label(qr_content, title_text, fields_data):
     pdf.set_xy(18, 2)
     pdf.multi_cell(51, 4, title_text, align="L")
 
-    # --- LOGIC GRID DYNAMIC (HÀNG 2 & 3) ---
+    # --- HÀNG 2 & 3: DYNAMIC FIELDS ---
     y_starts = [15, 22]
     h_row = 7
     total_fields = len(fields_data)
 
-    # Chỉ xử lý nếu fields_data có dữ liệu
     if total_fields > 0:
         for i in range(min(total_fields, 4)):
             field = fields_data[i]
             row_idx = i // 2
             col_idx = i % 2
             y_pos = y_starts[row_idx]
-            
-            # Logic Merge: Hàng 2 merge nếu có 1 field, Hàng 3 merge nếu có 3 fields
             is_merged = (total_fields == 1 and i == 0) or (total_fields == 3 and i == 2)
             
             if is_merged:
@@ -71,7 +75,6 @@ def generate_complex_label(qr_content, title_text, fields_data):
             pdf.set_font("Roboto", "B", 7)
             pdf.set_xy(x_pos + 13, y_pos)
             pdf.cell(width_cell - 14, h_row, str(field.get("value", "")), align="R")
-            
             if is_merged and total_fields == 1: break
 
     # --- CỘT 3: MÃ QR ---
@@ -81,63 +84,93 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
     return pdf.output()
 
-@app.route('/generate-gr-labels', methods=['POST'])
-def process_gr_webhook():
+
+@app.route('/generate-labels', methods=['POST'])
+def process_webhook():
     """
-    PAYLOAD MẪU TỪ APPSHEET BOT:
-    {
-       "gr_id": "<<[id]>>",
-       "dynamic_fields": [
-          {"label": "Mã SP:", "value": "<<[item_id].[item_code]>>"},
-          {"label": "Số lô:", "value": "<<[lot_id]>>"}
-       ]
-    }
+    trường hợp không truyền gr_id vào request có nghĩa là tem này thuộc loại SX (SX) hoặc NKTP (nhập kho thành phẩm)
+
+    2 trường hợp này sẽ xử lý sau, tem của 2 trường hợp này sẽ sinh ra sau khi qc
     """
     data = request.get_json(silent=True) or {}
     gr_id = data.get("gr_id") 
-    fields_to_print = data.get("dynamic_fields", []) # Mặc định là list trống nếu ko truyền
+    now_local = datetime.now(local_tz)
 
     try:
         with engine.connect() as conn:
             if gr_id:
-                # Kịch bản A: Có gr_id -> Tìm tất cả chi tiết phiếu nhập
-                query = text("""
-                    SELECT grd.item_id, i.name, grd.lot_id
+                # --- KỊCH BẢN A: PHIẾU NHẬP KHO (MH) ---
+                
+                # 1. Tìm tất cả chi tiết phiếu nhập
+                query_details = text("""
+                    SELECT grd.id as detail_id, grd.item_id, i.name as item_name, grd.delivered_quantity
                     FROM public.goods_receipt_detail grd
                     JOIN public.item i ON grd.item_id = i.id
                     WHERE grd.parent_id = :gr_id
                 """)
-                results = conn.execute(query, {"gr_id": gr_id}).fetchall()
-            else:
-                # Kịch bản B: Không có gr_id -> In tem lẻ từ thông tin đính kèm
-                results = [data]
+                details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
 
-            for row in results:
-                # 1. Trích xuất thông tin
-                item_id = row.item_id if gr_id else data.get("item_id")
-                lot_id = row.lot_id if gr_id else data.get("lot_id")
-                item_name = row.name if gr_id else data.get("item_name", "N/A")
+                for row in details:
+                    # 2. Tạo bản ghi item_lot cho từng GR Detail
+                    # ID tự sinh theo nextval, type MH, status có thể là 'WAITING_QC'
+                    ins_lot = text("""
+                        INSERT INTO public.item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
+                        VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC')
+                        RETURNING id
+                    """)
+                    res_lot = conn.execute(ins_lot, {
+                        "i_id": row.item_id,
+                        "qty": row.delivered_quantity,
+                        "now": now_local
+                    })
+                    new_lot_id = res_lot.fetchone()[0]
 
-                # 2. Tạo bản ghi label mới trong Cloud SQL
-                ins_q = text("""
-                    INSERT INTO public.item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
-                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', NOW()) RETURNING id
-                """)
-                res = conn.execute(ins_q, {"i_id": item_id, "gr_id": gr_id, "lot_id": lot_id})
-                label_id = res.fetchone()[0]
+                    # 3. Cập nhật lot_id ngược lại vào goods_receipt_detail
+                    update_grd = text("""
+                        UPDATE public.goods_receipt_detail 
+                        SET lot_id = :lot_id 
+                        WHERE id = :detail_id
+                    """)
+                    conn.execute(update_grd, {"lot_id": new_lot_id, "detail_id": row.detail_id})
 
-                # 3. Tạo PDF (Sử dụng fields_to_print từ request, có thể trống)
-                pdf_content = generate_complex_label(label_id, item_name, fields_to_print)
+                    # 4. Tạo bản ghi item_label
+                    ins_label = text("""
+                        INSERT INTO public.item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
+                        VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now)
+                        RETURNING id
+                    """)
+                    res_label = conn.execute(ins_label, {
+                        "i_id": row.item_id,
+                        "gr_id": gr_id,
+                        "lot_id": new_lot_id,
+                        "now": now_local
+                    })
+                    label_id = res_label.fetchone()[0]
+
+                    # 5. Cấu hình các trường hiển thị trên Tem
+                    dynamic_fields = [
+                        {"label": "Lot ID:", "value": new_lot_id},
+                        {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
+                    ]
+
+                    # 6. Tạo PDF và Upload
+                    pdf_content = generate_complex_label(label_id, row.item_name, dynamic_fields)
+                    storage_client.bucket(BUCKET_NAME).blob(f"labels/{label_id}.pdf").upload_from_string(
+                        bytes(pdf_content), content_type="application/pdf"
+                    )
                 
-                # 4. Lưu vào Cloud Storage
-                blob_name = f"labels/{label_id}.pdf"
-                storage_client.bucket(BUCKET_NAME).blob(blob_name).upload_from_string(
-                    bytes(pdf_content), content_type="application/pdf"
-                )
-            
-            conn.commit()
-        return jsonify({"status": "success", "count": len(results)}), 200
+                conn.commit()
+                return jsonify({"status": "success", "message": f"Processed {len(details)} items for GR {gr_id}"}), 200
+
+            else:
+                # --- KỊCH BẢN B: TẠO TEM SX HOẶC NKTP ---
+                # TRỐNG: Sẽ xử lý logic cho tem Sản xuất hoặc Nhập kho thành phẩm tại đây
+                # Tem này thường sinh ra sau khi có lệnh sản xuất hoặc báo cáo QC thành phẩm
+                return jsonify({"status": "info", "message": "Logic cho SX/NKTP chưa được thiết lập"}), 200
+
     except Exception as e:
+        import traceback
+        print(traceback.format_exc())
         return jsonify({"status": "error", "message": str(e)}), 500
 
 if __name__ == "__main__":

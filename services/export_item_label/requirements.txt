@@ -7,3 +7,4 @@ gunicorn
 SQLAlchemy
 pg8000
 cloud-sql-python-connector[pg8000]
+pytz
