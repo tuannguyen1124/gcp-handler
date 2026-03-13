@@ -51,7 +51,7 @@ def generate_complex_label(data):
 
     # --- HÀNG 1: LOGO (TEXT) & NAME ---
     # Logo bằng Font
-    pdf.set_font(font_logo, "", 10) # Tăng size lên 10 để nổi bật
+    pdf.set_font(font_logo, "", 8)
     pdf.set_xy(2, 4)
     pdf.cell(15, 7, "DEWOO", align="L")
 
