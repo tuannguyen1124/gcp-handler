@@ -1,3 +1,4 @@
+from flask import Flask, request, jsonify 
 import os
 from fpdf import FPDF
 import qrcode
