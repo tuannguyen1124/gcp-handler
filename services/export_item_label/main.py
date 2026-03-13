@@ -20,8 +20,7 @@ def generate_complex_label(data):
     pdf.add_page()
     pdf.set_margins(1, 1, 1)
 
-    # 2. Nạp Font Unicode (Đảm bảo có file Roboto-Regular.ttf cùng cấp main.py)
-    # Tên font đặt là 'Roboto' để dùng cho cả Regular và Bold
+    # 2. Nạp Font Unicode (Bắt buộc phải có file Roboto-Regular.ttf cùng cấp main.py)
     font_path = os.path.join(os.getcwd(), "Roboto-Regular.ttf")
     if os.path.exists(font_path):
         pdf.add_font("Roboto", "", font_path)
@@ -37,21 +36,19 @@ def generate_complex_label(data):
         logo_bytes = BytesIO(logo_blob.download_as_bytes())
         pdf.image(logo_bytes, x=2, y=5, w=18)
     except Exception as e:
-        print(f"⚠️ Không tải được logo: {e}")
-        # Nếu không có logo, vẽ một hình chữ nhật thay thế để test bố cục
-        pdf.rect(2, 5, 18, 18)
+        print(f"⚠️ Logo error: {e}")
+        pdf.rect(2, 5, 18, 18) # Vẽ khung thay thế nếu thiếu logo
 
-    # 4. Vẽ Tên sản phẩm (Phần giữa)
+    # 4. Vẽ Tên sản phẩm
     pdf.set_font(current_font, "B", 10)
     pdf.set_xy(23, 5)
     pdf.multi_cell(52, 5, item_name, align="L")
     
-    # Mã Label nhỏ bên dưới tên
     pdf.set_font(current_font, "", 8)
-    pdf.set_xy(23, 20)
+    pdf.set_xy(23, 22)
     pdf.cell(52, 5, f"Mã: {label_code}", align="L")
 
-    # 5. Tạo và chèn Mã QR (Phần bên phải)
+    # 5. Tạo Mã QR bằng BytesIO (Không tạo file tạm)
     qr = qrcode.QRCode(version=1, box_size=10, border=1)
     qr.add_data(label_code)
     qr.make(fit=True)
@@ -62,11 +59,15 @@ def generate_complex_label(data):
     qr_buffer.seek(0)
     pdf.image(qr_buffer, x=78, y=5, w=20)
 
-    # 6. Xuất PDF ra Bytes và Upload lên Storage
+    # 6. XUẤT PDF RA BYTES
     pdf_bytes = pdf.output() 
-    target_blob = bucket.blob(f"test_labels/{label_code}.pdf") # Lưu vào folder test_labels
+
+    # 7. UPLOAD LÊN STORAGE VÀ LẤY URL
+    # Lưu vào folder labels_test để dễ quản lý
+    target_blob = bucket.blob(f"labels_test/{label_code}.pdf")
     target_blob.upload_from_string(pdf_bytes, content_type="application/pdf")
     
+    # Trả về URL (Cần đảm bảo Bucket đã được phân quyền công khai hoặc AppSheet có quyền đọc)
     return target_blob.public_url
 
 @app.route('/generate-label', methods=['POST'])
@@ -76,10 +77,13 @@ def run_service():
         return jsonify({"error": "No data"}), 400
         
     try:
-        url = generate_complex_label(data)
+        # Lấy URL sau khi đã upload thành công
+        pdf_url = generate_complex_label(data)
+        
+        # TRẢ VỀ JSON CHỨA URL (Đây là bước sửa lỗi bytearray)
         return jsonify({
             "status": "success",
-            "pdf_url": url
+            "pdf_url": pdf_url
         }), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
