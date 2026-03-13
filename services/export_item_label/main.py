@@ -17,20 +17,21 @@ BUCKET_NAME = "item_label"
 local_tz = pytz.timezone('Asia/Bangkok')
 
 def connect_db():
-    """Khởi tạo engine kết nối Cloud SQL theo cấu trúc chuẩn Unix Socket"""
-    db_user = os.environ.get("DB_USER")
+    db_user= os.environ.get("DB_USER", "postgres")
     db_pass = os.environ.get("DB_PASS")
     db_name = os.environ.get("DB_NAME")
     instance_connection_name = os.environ.get("INSTANCE_CONNECTION_NAME")
-    
-    url = sqlalchemy.engine.url.URL.create(
-        drivername="postgresql+pg8000",
-        username=db_user,
-        password=db_pass,
-        database=db_name,
-        query={"unix_sock": f"/cloudsql/{instance_connection_name}/.s.PGSQL.5432"}
+    engine = sqlalchemy.create_engine(
+        sqlalchemy.engine.url.URL.create(
+            drivername="postgresql+pg8000",
+            username=db_user,
+            password=db_pass,
+            database=db_name,
+            query={"unix_sock": f"/cloudsql/{instance_connection_name}/.s.PGSQL.5432"}
+        )
     )
-    return create_engine(url)
+    return engine
+
 
 # Khởi tạo engine toàn cục
 engine = connect_db()
