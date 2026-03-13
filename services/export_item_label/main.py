@@ -11,8 +11,6 @@ from google.cloud import storage
 app = Flask(__name__)
 storage_client = storage.Client()
 BUCKET_NAME = "item_label"
-
-# Cấu hình Múi giờ
 local_tz = pytz.timezone('Asia/Bangkok')
 
 def connect_db():
@@ -20,9 +18,7 @@ def connect_db():
     db_pass = os.environ.get("DB_PASS")
     db_name = os.environ.get("DB_NAME")
     instance_connection_name = os.environ.get("INSTANCE_CONNECTION_NAME")
-    
-    # Sử dụng đúng cấu trúc URL từ service đang hoạt động của bạn
-    engine = sqlalchemy.create_engine(
+    return sqlalchemy.create_engine(
         sqlalchemy.engine.url.URL.create(
             drivername="postgresql+pg8000",
             username=db_user,
@@ -31,80 +27,78 @@ def connect_db():
             query={"unix_sock": f"/cloudsql/{instance_connection_name}/.s.PGSQL.5432"}
         )
     )
-    return engine
 
 engine = connect_db()
 
 def generate_complex_label(qr_content, title_text, fields_data):
-    """Hàm vẽ PDF tem 100x30mm"""
     pdf = FPDF(unit="mm", format=(100, 30))
     pdf.set_margins(1, 1, 1)
     pdf.set_auto_page_break(auto=False)
     pdf.add_page()
     
     curr_dir = os.path.dirname(os.path.abspath(__file__))
-    
-    # Nạp font (Arial làm dự phòng nếu thiếu file font)
     try:
         pdf.add_font("Roboto", "", os.path.join(curr_dir, "Roboto-Regular.ttf"))
         pdf.add_font("Roboto", "B", os.path.join(curr_dir, "Roboto-Bold.ttf"))
         pdf.add_font("LogoFont", "", os.path.join(curr_dir, "Conthrax-SemiBold.otf"))
-        font_main = "Roboto"
-        font_logo = "LogoFont"
+        font_main, font_logo = "Roboto", "LogoFont"
     except:
-        font_main = "Arial"
-        font_logo = "Arial"
+        font_main, font_logo = "Arial", "Arial"
 
+    # --- VẼ KHUNG ---
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
     pdf.rect(1, 1, 98, 28)        
     pdf.line(70, 1, 70, 29)       
 
-    # --- HÀNG 1: LOGO & TITLE ---
+    # --- 1. LOGO DEWOO (Cố định vị trí) ---
     pdf.set_font(font_logo, "", 10)
     pdf.set_xy(2, 5) 
-    pdf.cell(15, 6, "DEWOO", align="L")
+    logo_w = pdf.get_string_width("DEWOO") + 2
+    pdf.cell(logo_w, 6, "DEWOO", align="L")
 
-    pdf.set_font(font_main, "B", 8.5)
-    pdf.set_xy(18, 2)
-    pdf.multi_cell(51, 4, title_text, align="L")
+    # --- 2. TITLE (Xử lý tên dài, tránh đè logo) ---
+    pdf.set_font(font_main, "B", 8) # Giảm font size xuống 8 để chứa được nhiều chữ hơn
+    # Tọa độ X bắt đầu sau Logo (khoảng 18mm), chiều rộng còn lại đến vách ngăn QR (70mm)
+    x_title = 2 + logo_w + 1
+    w_title = 70 - x_title - 1
+    pdf.set_xy(x_title, 2)
+    # multi_cell sẽ tự xuống dòng, giới hạn trong w_title
+    pdf.multi_cell(w_title, 3.5, title_text, align="L")
 
-    # --- HÀNG 2 & 3: DYNAMIC FIELDS ---
+    # --- 3. DYNAMIC FIELDS (Vẽ từ hàng 15mm trở xuống để không bị title đè) ---
     y_starts = [15, 22]
     h_row = 7
-    total_fields = len(fields_data)
+    for i, field in enumerate(fields_data[:4]):
+        row_idx, col_idx = i // 2, i % 2
+        y_pos = y_starts[row_idx]
+        is_merged = (len(fields_data) == 1 and i == 0) or (len(fields_data) == 3 and i == 2)
+        
+        x_pos, width_cell = (1, 69) if is_merged else (1 if col_idx == 0 else 35, 34)
+        pdf.line(1, y_pos, 70, y_pos)
+        if not is_merged and col_idx == 1: pdf.line(35, y_pos, 35, y_pos + h_row)
 
-    if total_fields > 0:
-        for i in range(min(total_fields, 4)):
-            field = fields_data[i]
-            row_idx = i // 2
-            col_idx = i % 2
-            y_pos = y_starts[row_idx]
-            is_merged = (total_fields == 1 and i == 0) or (total_fields == 3 and i == 2)
-            
-            if is_merged:
-                x_pos = 1
-                width_cell = 69
-                pdf.line(1, y_pos, 70, y_pos)
-            else:
-                x_pos = 1 if col_idx == 0 else 35
-                width_cell = 34
-                pdf.line(1, y_pos, 70, y_pos)
-                if col_idx == 1: pdf.line(35, y_pos, 35, y_pos + h_row)
+        pdf.set_font(font_main, "", 7)
+        pdf.set_xy(x_pos + 1, y_pos)
+        pdf.cell(12, h_row, field.get("label", ""), align="L")
+        
+        pdf.set_font(font_main, "B", 7)
+        pdf.set_xy(x_pos + 13, y_pos)
+        pdf.cell(width_cell - 14, h_row, str(field.get("value", "")), align="R")
+        if is_merged and len(fields_data) == 1: break
 
-            pdf.set_font(font_main, "", 7)
-            pdf.set_xy(x_pos + 1, y_pos)
-            pdf.cell(12, h_row, field.get("label", ""), align="L")
-            
-            pdf.set_font(font_main, "B", 7)
-            pdf.set_xy(x_pos + 13, y_pos)
-            pdf.cell(width_cell - 14, h_row, str(field.get("value", "")), align="R")
-            if is_merged and total_fields == 1: break
-
-    # --- CỘT 3: MÃ QR ---
-    qr_io = BytesIO()
-    qrcode.make(qr_content).save(qr_io, format='PNG')
-    pdf.image(qr_io.getvalue(), x=70.5, y=1.5, w=27)
+    # --- 4. MÃ QR (Sửa lỗi hiển thị) ---
+    qr = qrcode.QRCode(version=1, box_size=10, border=1)
+    qr.add_data(qr_content)
+    qr.make(fit=True)
+    img_qr = qr.make_image(fill_color="black", back_color="white")
+    
+    qr_buffer = BytesIO()
+    img_qr.save(qr_buffer, format='PNG')
+    qr_buffer.seek(0)
+    
+    # Vẽ QR vào ô bên phải (x=71 -> 98, rộng 27)
+    pdf.image(qr_buffer, x=71, y=1.5, w=27, h=27)
 
     return pdf.output()
 
@@ -120,13 +114,10 @@ def process_webhook():
     now_local = datetime.now(local_tz)
 
     if not gr_id:
-        # Xử lý trường hợp SX/NKTP hoặc thiếu dữ liệu
-        return jsonify({"status": "info", "message": "SX/NKTP logic pending (No gr_id)"}), 200
+        return jsonify({"status": "info", "message": "No gr_id"}), 200
 
     try:
-        # Sử dụng engine.begin() để đảm bảo tính nhất quán (Transaction)
         with engine.begin() as conn:
-            # 1. Tìm tất cả chi tiết phiếu nhập
             query_details = sqlalchemy.text("""
                 SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
                 FROM goods_receipt_detail grd
@@ -135,58 +126,37 @@ def process_webhook():
             """)
             details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
 
-            if not details:
-                return jsonify({"status": "warning", "message": "No details found"}), 200
-
             for row in details:
-                # 2. Tạo bản ghi item_lot
-                ins_lot = sqlalchemy.text("""
+                # Tạo Lot
+                new_lot_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
-                    VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC')
-                    RETURNING id
-                """)
-                new_lot_id = conn.execute(ins_lot, {
-                    "i_id": row.item_id,
-                    "qty": row.delivered_quantity,
-                    "now": now_local
-                }).fetchone()[0]
+                    VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC') RETURNING id
+                """), {"i_id": row.item_id, "qty": row.delivered_quantity, "now": now_local}).fetchone()[0]
 
-                # 3. Cập nhật lot_id ngược lại vào goods_receipt_detail
-                conn.execute(sqlalchemy.text("""
-                    UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id
-                """), {"lot_id": new_lot_id, "id": row.id})
+                # Update GR Detail
+                conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"),
+                             {"lot_id": new_lot_id, "id": row.id})
 
-                # 4. Tạo bản ghi item_label
-                ins_label = sqlalchemy.text("""
+                # Tạo Label
+                label_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
-                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now)
-                    RETURNING id
-                """)
-                label_id = conn.execute(ins_label, {
-                    "i_id": row.item_id,
-                    "gr_id": gr_id,
-                    "lot_id": new_lot_id,
-                    "now": now_local
-                }).fetchone()[0]
+                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now) RETURNING id
+                """), {"i_id": row.item_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
 
-                # 5. Cấu hình các trường hiển thị trên Tem
+                # Fields hiển thị
                 dynamic_fields = [
                     {"label": "Mã SP:", "value": row.item_id},
                     {"label": "Số lô:", "value": new_lot_id},
                     {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
                 ]
 
-                # 6. Tạo PDF và Upload lên Cloud Storage
                 pdf_content = generate_complex_label(label_id, row.item_name, dynamic_fields)
                 storage_client.bucket(BUCKET_NAME).blob(f"labels/{label_id}.pdf").upload_from_string(
                     bytes(pdf_content), content_type="application/pdf"
                 )
             
         return jsonify({"status": "success", "gr_id": gr_id}), 200
-
     except Exception as e:
-        import traceback
-        print(traceback.format_exc())
         return jsonify({"status": "error", "message": str(e)}), 500
 
 if __name__ == "__main__":
