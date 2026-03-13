@@ -3,4 +3,5 @@ fpdf2
 qrcode
 pillow
 google-cloud-storage
+psycopg2-binary
 gunicorn

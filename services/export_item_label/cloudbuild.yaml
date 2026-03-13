@@ -26,7 +26,6 @@ steps:
       - "--set-env-vars"
       - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root"
       - "--set-secrets"
-      # Giữ nguyên các secrets để kết nối DB và AppSheet API
       - "DB_PASS=DB_PASS:latest,DB_USER=DB_USER:latest,DB_NAME=DB_NAME:latest,APPSHEET_SECRET=APPSHEET_SECRET_ACCESS_KEY:latest"
       - "--allow-unauthenticated"
       - "--quiet"
