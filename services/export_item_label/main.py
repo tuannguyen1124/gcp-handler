@@ -7,7 +7,7 @@ from flask import Flask, request, jsonify
 from fpdf import FPDF
 from io import BytesIO
 from google.cloud import storage
-from PIL import Image  # Cần thêm Pillow vào requirements.txt
+from PIL import Image
 
 app = Flask(__name__)
 storage_client = storage.Client()
@@ -46,6 +46,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
     except:
         font_main, font_logo = "Arial", "Arial"
 
+    # --- VẼ KHUNG ---
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
     pdf.rect(1, 1, 98, 28)        
@@ -57,18 +58,28 @@ def generate_complex_label(qr_content, title_text, fields_data):
     logo_w = pdf.get_string_width("DEWOO") + 2
     pdf.cell(logo_w, 6, "DEWOO", align="L")
 
-    # --- 2. TITLE (Tên sản phẩm - Xử lý co giãn cỡ chữ) ---
+    # --- 2. TITLE (CĂN GIỮA DỌC Ô 14mm) ---
     x_title = 2 + logo_w + 1
     w_title = 70 - x_title - 1
+    line_height = 3.5
     
-    # Logic tự giảm cỡ chữ nếu tên quá dài
-    title_font_size = 8
-    if len(title_text) > 80: title_font_size = 7
-    if len(title_text) > 120: title_font_size = 6
+    # Giữ nguyên cỡ chữ 8 như yêu cầu
+    pdf.set_font(font_main, "B", 8)
     
-    pdf.set_font(font_main, "B", title_font_size)
-    pdf.set_xy(x_title, 2)
-    pdf.multi_cell(w_title, 3.2, title_text, align="L")
+    # Tính toán số dòng để căn giữa dọc
+    # get_string_width trả về độ dài 1 dòng, chia cho w_title để biết số dòng
+    text_width = pdf.get_string_width(title_text)
+    num_lines = max(1, int(text_width / w_title) + 1)
+    # Nếu text quá dài và có dấu xuống dòng thực tế, multi_cell sẽ xử lý, 
+    # nhưng ở đây ta ước tính để tìm tọa độ Y
+    total_text_height = num_lines * line_height
+    
+    # Căn giữa trong khoảng không gian từ y=1 đến y=15 (cao 14mm)
+    y_centered = 1 + (14 - total_text_height) / 2
+    
+    # Đảm bảo y không bị dính sát lề trên quá
+    pdf.set_xy(x_title, max(y_centered, 1.5))
+    pdf.multi_cell(w_title, line_height, title_text, align="L")
 
     # --- 3. DYNAMIC FIELDS ---
     y_starts = [15, 22]
@@ -91,19 +102,18 @@ def generate_complex_label(qr_content, title_text, fields_data):
         pdf.cell(width_cell - 14, h_row, str(field.get("value", "")), align="R")
         if is_merged and len(fields_data) == 1: break
 
-    # --- 4. MÃ QR (FIX LỖI SỌC ĐEN) ---
+    # --- 4. MÃ QR (FIX LỖI HIỂN THỊ) ---
     qr = qrcode.QRCode(version=1, error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=10, border=1)
     qr.add_data(qr_content)
     qr.make(fit=True)
     
-    # Chuyển đổi sang ảnh Grayscale (L) để FPDF không bị nhầm lẫn kênh màu
-    img_qr = qr.make_image(fill_color="black", back_color="white").convert('L')
+    # Chuyển sang RGB để tránh lỗi sọc đen trên một số trình đọc PDF
+    img_qr = qr.make_image(fill_color="black", back_color="white").convert('RGB')
     
     qr_buffer = BytesIO()
     img_qr.save(qr_buffer, format='PNG')
     qr_buffer.seek(0)
     
-    # Vẽ QR vào ô bên phải
     pdf.image(qr_buffer, x=71, y=1.5, w=27, h=27)
 
     return pdf.output()
