@@ -63,7 +63,6 @@ def generate_gr():
                   AND (pod.status <> 'Đã giao đủ hàng' OR pod.status IS NULL)
                   AND pod.item_id = ANY(string_to_array(:selected_items, ' , '));
             """)
-            
             result = conn.execute(create_grn_detail_query, {
                 "gr_id": gr_id,
                 "po_id": po_id,
