@@ -183,8 +183,7 @@ def process_webhook():
                 drive_file = service.files().create(body=file_metadata, media_body=media, fields='id',supportsAllDrives=True).execute()
                 drive_id = drive_file.get('id')
                 
-                final_url = f"https://drive.google.com/uc?export=view&id={drive_id}"
-                conn.execute(sqlalchemy.text("UPDATE item_label SET pdf_url = :url WHERE id = :id"), {"url": final_url, "id": label_id})
+                conn.execute(sqlalchemy.text("UPDATE item_label SET pdf_drive_id = :drive_id WHERE id = :id"), {"drive_id": drive_id, "id": label_id})
 
         return jsonify({"status": "success"}), 200
     except Exception as e:
