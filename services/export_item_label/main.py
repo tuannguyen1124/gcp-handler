@@ -6,12 +6,24 @@ from datetime import datetime
 from flask import Flask, request, jsonify
 from fpdf import FPDF
 from io import BytesIO
-from google.cloud import storage
 from PIL import Image
 
+# Google Drive API Libraries
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseUpload
+from google.auth import default
+
 app = Flask(__name__)
-storage_client = storage.Client()
-BUCKET_NAME = "item_label"
+
+# Khởi tạo Google Drive Service
+# Cloud Run sẽ tự động dùng Service Account mặc định
+credentials, _ = default()
+drive_service = build('drive', 'v3', credentials=credentials)
+
+# CẤU HÌNH: Thay ID thư mục 'labels' của AppSheet vào đây
+# ID nằm trên URL của trình duyệt: drive.google.com/drive/u/0/folders/YOUR_ID
+DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "1gs6sifsbpYfDWQxLJN_fM7KzXUu8KPZs")
+
 local_tz = pytz.timezone('Asia/Bangkok')
 
 def connect_db():
@@ -46,74 +58,47 @@ def generate_complex_label(qr_content, title_text, fields_data):
     except:
         font_main, font_logo = "Arial", "Arial"
 
-    # --- VẼ KHUNG ---
     pdf.set_draw_color(0, 0, 0)
     pdf.set_line_width(0.3)
     pdf.rect(1, 1, 98, 28)        
     pdf.line(70, 1, 70, 29)       
 
-    # --- 1. LOGO DEWOO ---
     pdf.set_font(font_logo, "", 10)
     pdf.set_xy(2, 5) 
     logo_w = pdf.get_string_width("DEWOO") + 2
     pdf.cell(logo_w, 6, "DEWOO", align="L")
 
-    # --- 2. TITLE (CĂN GIỮA DỌC Ô 14mm) ---
-    x_title = 2 + logo_w + 1
-    w_title = 70 - x_title - 1
-    line_height = 3.5
-    
-    # Giữ nguyên cỡ chữ 8 như yêu cầu
     pdf.set_font(font_main, "B", 8)
-    
-    # Tính toán số dòng để căn giữa dọc
-    # get_string_width trả về độ dài 1 dòng, chia cho w_title để biết số dòng
     text_width = pdf.get_string_width(title_text)
-    num_lines = max(1, int(text_width / w_title) + 1)
-    # Nếu text quá dài và có dấu xuống dòng thực tế, multi_cell sẽ xử lý, 
-    # nhưng ở đây ta ước tính để tìm tọa độ Y
-    total_text_height = num_lines * line_height
-    
-    # Căn giữa trong khoảng không gian từ y=1 đến y=15 (cao 14mm)
-    y_centered = 1 + (14 - total_text_height) / 2
-    
-    # Đảm bảo y không bị dính sát lề trên quá
-    pdf.set_xy(x_title, max(y_centered, 1.5))
-    pdf.multi_cell(w_title, line_height, title_text, align="L")
+    num_lines = max(1, int(text_width / (70 - (2 + logo_w + 1) - 1)) + 1)
+    y_centered = 1 + (14 - (num_lines * 3.5)) / 2
+    pdf.set_xy(2 + logo_w + 1, max(y_centered, 1.5))
+    pdf.multi_cell(70 - (2 + logo_w + 1) - 1, 3.5, title_text, align="L")
 
-    # --- 3. DYNAMIC FIELDS ---
     y_starts = [15, 22]
     h_row = 7
     for i, field in enumerate(fields_data[:4]):
         row_idx, col_idx = i // 2, i % 2
         y_pos = y_starts[row_idx]
         is_merged = (len(fields_data) == 1 and i == 0) or (len(fields_data) == 3 and i == 2)
-        
         x_pos, width_cell = (1, 69) if is_merged else (1 if col_idx == 0 else 35, 34)
         pdf.line(1, y_pos, 70, y_pos)
         if not is_merged and col_idx == 1: pdf.line(35, y_pos, 35, y_pos + h_row)
-
         pdf.set_font(font_main, "", 7)
         pdf.set_xy(x_pos + 1, y_pos)
         pdf.cell(12, h_row, field.get("label", ""), align="L")
-        
         pdf.set_font(font_main, "B", 7)
         pdf.set_xy(x_pos + 13, y_pos)
         pdf.cell(width_cell - 14, h_row, str(field.get("value", "")), align="R")
         if is_merged and len(fields_data) == 1: break
 
-    # --- 4. MÃ QR (FIX LỖI HIỂN THỊ) ---
-    qr = qrcode.QRCode(version=1, error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=10, border=1)
+    qr = qrcode.QRCode(version=1, box_size=10, border=1)
     qr.add_data(qr_content)
     qr.make(fit=True)
-    
-    # Chuyển sang RGB để tránh lỗi sọc đen trên một số trình đọc PDF
     img_qr = qr.make_image(fill_color="black", back_color="white").convert('RGB')
-    
     qr_buffer = BytesIO()
     img_qr.save(qr_buffer, format='PNG')
     qr_buffer.seek(0)
-    
     pdf.image(qr_buffer, x=71, y=1.5, w=27, h=27)
 
     return pdf.output()
@@ -143,45 +128,60 @@ def process_webhook():
             details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
 
             for row in details:
-                
-                # 1. Kiểm tra xem detail này đã được xử lý chưa
+                # 1. Chống trùng lặp (Idempotency)
                 check_query = sqlalchemy.text("SELECT lot_id FROM goods_receipt_detail WHERE id = :id")
                 existing_lot = conn.execute(check_query, {"id": row.id}).fetchone()
-                
                 if existing_lot and existing_lot[0]:
-                    print(f"Detail {row.id} already has a lot. Skipping...")
                     continue
-                
-                # Tạo Lot
+
+                # 2. Ghi DB
                 new_lot_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
                     VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC') RETURNING id
                 """), {"i_id": row.item_id, "qty": row.delivered_quantity, "now": now_local}).fetchone()[0]
 
-                # Update GR Detail
                 conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"),
                              {"lot_id": new_lot_id, "id": row.id})
 
-                # Tạo Label
                 label_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
                     VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now) RETURNING id
                 """), {"i_id": row.item_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
 
-                # Fields hiển thị
+                # 3. Tạo PDF
                 dynamic_fields = [
                     {"label": "Mã SP:", "value": row.item_id},
                     {"label": "Số lô:", "value": new_lot_id},
                     {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
                 ]
+                pdf_content = generate_complex_label(str(label_id), row.item_name, dynamic_fields)
 
-                pdf_content = generate_complex_label(label_id, row.item_name, dynamic_fields)
-                storage_client.bucket(BUCKET_NAME).blob(f"labels/{label_id}.pdf").upload_from_string(
-                    bytes(pdf_content), content_type="application/pdf"
-                )
-            
-        return jsonify({"status": "success", "gr_id": gr_id}), 200
+                # 4. Upload lên Google Drive
+                file_metadata = {
+                    'name': f"{label_id}.pdf",
+                    'parents': [DRIVE_FOLDER_ID]
+                }
+                media = MediaIoBaseUpload(BytesIO(pdf_content), mimetype='application/pdf')
+                
+                # Thực hiện upload
+                drive_file = drive_service.files().create(
+                    body=file_metadata,
+                    media_body=media,
+                    fields='id'
+                ).execute()
+                
+                drive_id = drive_file.get('id')
+                
+                # 5. Cập nhật link xem PDF cho AppSheet
+                # Link này cho phép AppSheet Viewer xem trực tiếp
+                final_url = f"https://drive.google.com/uc?export=view&id={drive_id}"
+                conn.execute(sqlalchemy.text("UPDATE item_label SET pdf_url = :url WHERE id = :id"),
+                             {"url": final_url, "id": label_id})
+
+        return jsonify({"status": "success", "message": "Labels generated and uploaded to Drive"}), 200
+
     except Exception as e:
+        print(f"CRITICAL ERROR: {str(e)}")
         return jsonify({"status": "error", "message": str(e)}), 500
 
 if __name__ == "__main__":
