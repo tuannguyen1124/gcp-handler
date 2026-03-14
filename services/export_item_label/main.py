@@ -166,7 +166,7 @@ def process_webhook():
 
                 label_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
-                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'PRINTED', :now) RETURNING id
+                    VALUES (:i_id, :gr_id, :lot_id, 'MH', 'NEW', :now) RETURNING id
                 """), {"i_id": row.item_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
 
                 # PDF & DRIVE
