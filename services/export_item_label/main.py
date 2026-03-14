@@ -118,7 +118,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
 @app.route('/generate-labels', methods=['POST'])
 def process_webhook():
-    DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID")
+    DRIVE_FOLDER_ID = "1gs6sifsbpYfDWQxLJN_fM7KzXUu8KPZs"
     expected_secret = os.environ.get("APPSHEET_SECRET")
     client_secret = request.headers.get("X-Custom-Auth")
     
