@@ -120,6 +120,12 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
 @app.route('/generate-labels', methods=['POST'])
 def process_webhook():
+    expected_secret = os.environ.get("APPSHEET_SECRET")
+    client_secret = request.headers.get("X-Custom-Auth")
+
+    if not client_secret or client_secret != expected_secret:
+        return jsonify({"error": "Unauthorized"}), 403
+    
     data = request.get_json(silent=True) or {}
     gr_id = data.get("gr_id") 
     now_local = datetime.now(local_tz)
