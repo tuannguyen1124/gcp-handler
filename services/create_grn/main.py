@@ -70,6 +70,36 @@ def generate_gr():
             })
             
             print(f"SQL EXECUTION SUCCESS: {result.rowcount} rows inserted for PO: {po_id}")
+        
+        # --- GỌI APPSHEET API VÀO BẢNG SYNC EVENT ---
+        if result.rowcount > 0:
+            app_id = "aebd2b96-bf7a-4e4c-9643-200a935387ba"
+            access_key = os.environ.get("WAREHOUSE_MODULE_SECRET_KEY")
+            
+            # URL trỏ vào bảng event để kích hoạt sync toàn cục
+            url = f"https://api.appsheet.com/api/v2/apps/{app_id}/tables/appsheet_sync_event/Action"
+            
+            headers = {
+                "ApplicationAccessKey": access_key,
+                "Content-Type": "application/json"
+            }
+            
+            payload = {
+                "Action": "Add", # Dùng ADD để tạo biến động dữ liệu thực
+                "Properties": {
+                    "Locale": "vi-VN",
+                    "Timezone": "SE Asia Standard Time"
+                },
+                "Rows": [
+                    {
+                        "id": f"SYNC_{datetime.now().strftime('%Y%m%d%H%M%S')}",
+                        "created_at": datetime.now().isoformat()
+                    }
+                ]
+            }
+
+            api_res = requests.post(url, json=payload, headers=headers)
+            print(f"AppSheet API Notify via Sync Event: {api_res.status_code}")
 
     except Exception as e:
         import traceback
