@@ -121,6 +121,12 @@ def process_webhook():
     DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID")
     expected_secret = os.environ.get("APPSHEET_SECRET")
     client_secret = request.headers.get("X-Custom-Auth")
+    
+    print(f"DEBUG: Webhook gọi với Folder ID: {DRIVE_FOLDER_ID}")
+    
+    if not DRIVE_FOLDER_ID:
+        print("ERROR: Không tìm thấy DRIVE_FOLDER_ID trong biến môi trường!")
+        return jsonify({"error": "Config error"}), 500
 
     if not client_secret or client_secret != expected_secret:
         return jsonify({"error": "Unauthorized"}), 403
