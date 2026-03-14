@@ -170,7 +170,7 @@ def process_webhook():
                 file_metadata = {'name': f"{label_id}.pdf", 'parents': [DRIVE_FOLDER_ID]}
                 media = MediaIoBaseUpload(BytesIO(pdf_content), mimetype='application/pdf')
                 
-                drive_file = service.files().create(body=file_metadata, media_body=media, fields='id',supportsAllDrives=True,includeItemsFromAllDrives=True).execute()
+                drive_file = service.files().create(body=file_metadata, media_body=media, fields='id',supportsAllDrives=True).execute()
                 drive_id = drive_file.get('id')
                 
                 final_url = f"https://drive.google.com/uc?export=view&id={drive_id}"
