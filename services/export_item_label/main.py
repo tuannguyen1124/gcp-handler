@@ -143,6 +143,15 @@ def process_webhook():
             details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
 
             for row in details:
+                
+                # 1. Kiểm tra xem detail này đã được xử lý chưa
+                check_query = sqlalchemy.text("SELECT lot_id FROM goods_receipt_detail WHERE id = :id")
+                existing_lot = conn.execute(check_query, {"id": row.id}).fetchone()
+                
+                if existing_lot and existing_lot[0]:
+                    print(f"Detail {row.id} already has a lot. Skipping...")
+                    continue
+                
                 # Tạo Lot
                 new_lot_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
