@@ -47,8 +47,6 @@ def get_db_engine():
         db_engine = sqlalchemy.create_engine(db_url)
     return db_engine
 
-# Cấu hình ID thư mục Drive
-DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID", "1gs6sifsbpYfDWQxLJN_fM7KzXUu8KPZs")
 local_tz = pytz.timezone('Asia/Bangkok')
 
 def generate_complex_label(qr_content, title_text, fields_data):
@@ -120,6 +118,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
 @app.route('/generate-labels', methods=['POST'])
 def process_webhook():
+    DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID")
     expected_secret = os.environ.get("APPSHEET_SECRET")
     client_secret = request.headers.get("X-Custom-Auth")
 
