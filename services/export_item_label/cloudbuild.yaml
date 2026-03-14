@@ -26,7 +26,7 @@ steps:
       - "stoked-reality-484408-i7:asia-southeast1:dewoo-root"
       # QUAN TRỌNG: Thiết lập biến môi trường
       - "--set-env-vars"
-      - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root"
+      - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root,DRIVE_FOLDER_ID=1gs6sifsbpYfDWQxLJN_fM7KzXUu8KPZs"
       # QUAN TRỌNG: Lấy mật khẩu và user từ Secret Manager
       - "--set-secrets"
       - "DB_PASS=DB_PASS:latest,DB_USER=DB_USER:latest,DB_NAME=DB_NAME:latest"
