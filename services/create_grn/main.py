@@ -38,7 +38,7 @@ def generate_gr():
         return jsonify({"error": "Invalid JSON"}), 400
         
     gr_id = data.get("gr_id")
-    po_id = data.get("po_id")
+    req_type = data.get("type") # 'MH' hoặc 'QC'
     selected_items = data.get("selected_items")
 
     if not gr_id:
@@ -46,40 +46,58 @@ def generate_gr():
 
     try:
         with engine.begin() as conn:
-            create_grn_detail_query = sqlalchemy.text("""
-                insert into goods_receipt_detail (
-                    id,
-                    parent_id,
-                    item_id,
-                    delivered_quantity
-                    )
-                select 
-                    gen_random_uuid(),
-                    :gr_id,
-                    pod.item_id,
-                    0
-                from purchase_order_detail pod
-                WHERE pod.parent_id = :po_id
-                  AND (pod.status <> 'Đã giao đủ hàng' OR pod.status IS NULL)
-                  AND pod.item_id = ANY(string_to_array(:selected_items, ' , '));
-            """)
-            result = conn.execute(create_grn_detail_query, {
-                "gr_id": gr_id,
-                "po_id": po_id,
-                "selected_items": selected_items
-            })
+            # --- TRƯỜNG HỢP 1: MUA HÀNG (MH) ---
+            if req_type == 'MH':
+                po_id = data.get("po_id")
+                query = sqlalchemy.text("""
+                    INSERT INTO goods_receipt_detail (id, parent_id, item_id, delivered_quantity)
+                    SELECT 
+                        gen_random_uuid(),
+                        :gr_id,
+                        pod.item_id,
+                        0
+                    FROM purchase_order_detail pod
+                    WHERE pod.parent_id = :po_id
+                      AND (pod.status <> 'Đã giao đủ hàng' OR pod.status IS NULL)
+                      AND pod.item_id = ANY(string_to_array(:selected_items, ' , '));
+                """)
+                params = {"gr_id": gr_id, "po_id": po_id, "selected_items": selected_items}
+
+            # --- TRƯỜNG HỢP 2: KIỂM ĐỊNH (QC) ---
+            elif req_type == 'QC':
+                qc_id = data.get("qc_id")
+                # Vì QC chỉ có 1 item, ta dùng dấu bằng trực tiếp cho tối ưu
+                query = sqlalchemy.text("""
+                    INSERT INTO goods_receipt_detail (id, parent_id, item_id, lot_id, delivered_quantity)
+                    SELECT 
+                        gen_random_uuid(),
+                        :gr_id,
+                        qcr.item_id,
+                        qcr.item_lot_id, -- Đã đổi tên cột theo ý bạn
+                        qcr.passed_quantity
+                    FROM qc_report qcr
+                    WHERE qcr.id = :qc_id
+                      AND qcr.item_id = :selected_items; 
+                """)
+                params = {"gr_id": gr_id, "qc_id": qc_id, "selected_items": selected_items}
             
-            print(f"SQL EXECUTION SUCCESS: {result.rowcount} rows inserted for PO: {po_id}")
-            
+            else:
+                return jsonify({"error": "Invalid type. Must be MH or QC"}), 400
+
+            # Thực thi câu lệnh
+            result = conn.execute(query, params)
+            print(f"SQL SUCCESS: {result.rowcount} rows inserted for Type: {req_type}")
 
     except Exception as e:
         import traceback
-        error_stack = traceback.format_exc()
-        print(error_stack)
-        print(f"ERROR: {str(e)}")
+        print(traceback.format_exc())
         return jsonify({"error": "Internal Server Error", "details": str(e)}), 500
           
     return jsonify({
         "status": "GR Details Updated Successfully", 
-        "gr_id": gr_id
+        "gr_id": gr_id,
+        "type": req_type
     }), 200
+    
+if __name__ == "__main__":
+    app.run(debug=True, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
