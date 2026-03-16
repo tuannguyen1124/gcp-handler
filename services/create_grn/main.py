@@ -68,13 +68,14 @@ def generate_gr():
                 qc_id = data.get("qc_id")
                 # Vì QC chỉ có 1 item, ta dùng dấu bằng trực tiếp cho tối ưu
                 query = sqlalchemy.text("""
-                    INSERT INTO goods_receipt_detail (id, parent_id, item_id, lot_id, delivered_quantity)
+                    INSERT INTO goods_receipt_detail (id, parent_id, item_id, lot_id, delivered_quantity,qc_status)
                     SELECT 
                         gen_random_uuid(),
                         :gr_id,
                         qcr.item_id,
-                        qcr.item_lot_id, -- Đã đổi tên cột theo ý bạn
-                        qcr.passed_quantity
+                        qcr.item_lot_id,
+                        qcr.passed_quantity,
+                        'CHECKED'
                     FROM qc_report qcr
                     WHERE qcr.id = :qc_id
                       AND qcr.item_id = :selected_items; 
