@@ -92,6 +92,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
     pdf.multi_cell(pdf_w_title, 3.5, title_text, align="L")
 
     y_starts = [15, 22]
+    pdf.line(35, 15, 35, 22)
     for i, field in enumerate(fields_data[:4]):
         row_idx, col_idx = i // 2, i % 2
         y_pos = y_starts[row_idx]
