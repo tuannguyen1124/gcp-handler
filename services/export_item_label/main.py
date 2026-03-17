@@ -64,65 +64,74 @@ def generate_complex_label(qr_content, title_text, fields_data):
             font_main, font_logo = "Roboto", "LogoFont"
     except: pass
 
-    # --- VẼ KHUNG NGOÀI VÀ CÁC ĐƯỜNG CHIA CỐ ĐỊNH ---
+    # --- 1. VẼ KHUNG CỐ ĐỊNH ---
     pdf.set_line_width(0.3)
     pdf.rect(1, 1, 98, 28)     # Khung bao ngoài
     pdf.line(70, 1, 70, 29)    # Ngăn cách vùng QR bên phải
-    
-    # Đường kẻ ngang chia đôi vùng bên trái (Title trên, Info dưới)
-    pdf.line(1, 15, 70, 15)    
-    # Đường kẻ ngang chia đôi vùng Info (Hàng 1, Hàng 2)
-    pdf.line(1, 22, 70, 22)    
-    # Đường kẻ dọc chia đôi vùng Info (Cột 1, Cột 2)
-    pdf.line(35, 15, 35, 29)   
+    pdf.line(1, 15, 70, 15)    # Đường kẻ ngang ngăn cách Title và Info
+    pdf.line(1, 22, 70, 22)    # Đường kẻ ngang chia đôi 2 hàng Info (Border-bottom hàng 1)
 
-    # --- 1. LOGO DEWOO ---
+    # --- 2. LOGO DEWOO ---
     pdf.set_font(font_logo, "", 11)
     pdf.set_xy(2, 5)
     logo_w = pdf.get_string_width("DEWOO") + 3
     pdf.cell(logo_w, 6, "DEWOO", align="L")
 
-    # --- 2. CANH GIỮA ITEM_NAME (VERTICAL CENTER) ---
+    # --- 3. CANH GIỮA ITEM_NAME (VERTICAL CENTER) ---
     title_x = 2 + logo_w
     title_width = 70 - title_x - 2
     pdf.set_font(font_main, "B", 8)
-    
     lines = pdf.multi_cell(title_width, 4, title_text, split_only=True)
-    line_height = 3.8 # Giảm nhẹ để cân đối hơn
-    total_text_height = len(lines) * line_height
-    available_height = 14 
-    y_start = 1 + (available_height - total_text_height) / 2
-    
+    total_text_height = len(lines) * 3.8
+    y_start = 1 + (14 - total_text_height) / 2
     pdf.set_xy(title_x, y_start)
-    pdf.multi_cell(title_width, line_height, title_text, align="L")
+    pdf.multi_cell(title_width, 3.8, title_text, align="L")
 
-    # --- 3. ĐỔ DỮ LIỆU VÀO GRID ---
-    # Tọa độ các ô: (x, y)
-    cell_coords = [
-        (1, 15),  # Ô 1 (Hàng 1, Cột 1)
-        (35, 15), # Ô 2 (Hàng 1, Cột 2)
-        (1, 22),  # Ô 3 (Hàng 2, Cột 1)
-        (35, 22)  # Ô 4 (Hàng 2, Cột 2)
-    ]
+    # --- 4. LOGIC VẼ GRID ĐỘNG (DYNAMIC BORDER) ---
+    num_fields = len(fields_data)
     
-    for i in range(4):
-        x_pos, y_pos = cell_coords[i]
-        width_cell = 34
-        
-        # Nếu có dữ liệu cho ô này thì mới in chữ
-        if i < len(fields_data):
-            field = fields_data[i]
-            # In Label (ví dụ: Mã SP:)
-            pdf.set_font(font_main, "", 7)
-            pdf.set_xy(x_pos + 1, y_pos)
-            pdf.cell(12, 7, field.get("label", ""), align="L")
-            
-            # In Value (ví dụ: SP001)
-            pdf.set_font(font_main, "B", 7)
-            pdf.set_xy(x_pos + 13, y_pos)
-            pdf.cell(width_cell - 14, 7, str(field.get("value", "")), align="R")
+    # Vẽ vách ngăn dọc cho Hàng 1 (Chỉ vẽ nếu có từ 2 fields trở lên)
+    if num_fields >= 2:
+        pdf.line(35, 15, 35, 22)
+    
+    # Vẽ vách ngăn dọc cho Hàng 2 (Chỉ vẽ nếu có đúng 4 fields)
+    if num_fields == 4:
+        pdf.line(35, 22, 35, 29)
 
-    # --- 4. QR CODE ---
+    # --- 5. ĐỔ DỮ LIỆU VÀO Ô ---
+    for i in range(min(num_fields, 4)):
+        field = fields_data[i]
+        
+        # Xác định tọa độ và độ rộng ô dựa trên số lượng field
+        if num_fields == 1:
+            # Field duy nhất gộp cả hàng 1
+            x_pos, y_pos, w_cell = 1, 15, 69
+        elif num_fields == 2:
+            # 2 fields chia đôi hàng 1
+            x_pos, y_pos, w_cell = (1 if i == 0 else 35), 15, 34
+        elif num_fields == 3:
+            # Hàng 1 chia đôi (i=0,1), Hàng 2 gộp (i=2)
+            if i < 2:
+                x_pos, y_pos, w_cell = (1 if i == 0 else 35), 15, 34
+            else:
+                x_pos, y_pos, w_cell = 1, 22, 69
+        else: # num_fields >= 4
+            # Chia 2 hàng 2 cột
+            row = i // 2
+            col = i % 2
+            x_pos, y_pos, w_cell = (1 if col == 0 else 35), (15 if row == 0 else 22), 34
+
+        # In Label
+        pdf.set_font(font_main, "", 7)
+        pdf.set_xy(x_pos + 1, y_pos)
+        pdf.cell(15, 7, field.get("label", ""), align="L")
+        
+        # In Value (Căn phải theo độ rộng ô tương ứng)
+        pdf.set_font(font_main, "B", 7)
+        pdf.set_xy(x_pos + 1, y_pos)
+        pdf.cell(w_cell - 2, 7, str(field.get("value", "")), align="R")
+
+    # --- 6. QR CODE (Giữ nguyên) ---
     qr = qrcode.QRCode(version=1, box_size=10, border=1)
     qr.add_data(qr_content)
     qr.make(fit=True)
@@ -133,6 +142,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
     pdf.image(qr_buffer, x=71, y=1.5, w=27, h=27)
 
     return pdf.output()
+
 @app.route('/generate-labels', methods=['POST'])
 def process_webhook():
     DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID")
