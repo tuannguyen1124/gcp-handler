@@ -45,7 +45,6 @@ def get_db_engine():
 
 local_tz = pytz.timezone('Asia/Bangkok')
 
-# --- Hàm tạo Tem với logic canh giữa Vertical ---
 def generate_complex_label(qr_content, title_text, fields_data):
     pdf = FPDF(unit="mm", format=(100, 30))
     pdf.set_margins(1, 1, 1)
@@ -65,23 +64,31 @@ def generate_complex_label(qr_content, title_text, fields_data):
             font_main, font_logo = "Roboto", "LogoFont"
     except: pass
 
-    pdf.rect(1, 1, 98, 28) 
-    pdf.line(70, 1, 70, 29) 
+    # --- VẼ KHUNG NGOÀI VÀ CÁC ĐƯỜNG CHIA CỐ ĐỊNH ---
+    pdf.set_line_width(0.3)
+    pdf.rect(1, 1, 98, 28)     # Khung bao ngoài
+    pdf.line(70, 1, 70, 29)    # Ngăn cách vùng QR bên phải
+    
+    # Đường kẻ ngang chia đôi vùng bên trái (Title trên, Info dưới)
+    pdf.line(1, 15, 70, 15)    
+    # Đường kẻ ngang chia đôi vùng Info (Hàng 1, Hàng 2)
+    pdf.line(1, 22, 70, 22)    
+    # Đường kẻ dọc chia đôi vùng Info (Cột 1, Cột 2)
+    pdf.line(35, 15, 35, 29)   
 
-    # 1. Logo
+    # --- 1. LOGO DEWOO ---
     pdf.set_font(font_logo, "", 11)
     pdf.set_xy(2, 5)
     logo_w = pdf.get_string_width("DEWOO") + 3
     pdf.cell(logo_w, 6, "DEWOO", align="L")
 
-    # 2. Logic CANH GIỮA ITEM_NAME THEO CHIỀU DỌC
+    # --- 2. CANH GIỮA ITEM_NAME (VERTICAL CENTER) ---
     title_x = 2 + logo_w
     title_width = 70 - title_x - 2
     pdf.set_font(font_main, "B", 8)
     
-    # Tính toán chiều cao text để canh giữa dọc trong vùng 14mm (từ y=1 đến y=15)
     lines = pdf.multi_cell(title_width, 4, title_text, split_only=True)
-    line_height = 4
+    line_height = 3.8 # Giảm nhẹ để cân đối hơn
     total_text_height = len(lines) * line_height
     available_height = 14 
     y_start = 1 + (available_height - total_text_height) / 2
@@ -89,25 +96,33 @@ def generate_complex_label(qr_content, title_text, fields_data):
     pdf.set_xy(title_x, y_start)
     pdf.multi_cell(title_width, line_height, title_text, align="L")
 
-    # 3. Thông tin chi tiết
-    y_starts = [15, 22]
-    pdf.line(1, 15, 70, 15)
-    pdf.line(35, 15, 35, 29)
+    # --- 3. ĐỔ DỮ LIỆU VÀO GRID ---
+    # Tọa độ các ô: (x, y)
+    cell_coords = [
+        (1, 15),  # Ô 1 (Hàng 1, Cột 1)
+        (35, 15), # Ô 2 (Hàng 1, Cột 2)
+        (1, 22),  # Ô 3 (Hàng 2, Cột 1)
+        (35, 22)  # Ô 4 (Hàng 2, Cột 2)
+    ]
     
-    for i, field in enumerate(fields_data[:4]):
-        row_idx, col_idx = i // 2, i % 2
-        y_pos = y_starts[row_idx]
-        x_pos = 1 if col_idx == 0 else 35
+    for i in range(4):
+        x_pos, y_pos = cell_coords[i]
         width_cell = 34
         
-        pdf.set_font(font_main, "", 7)
-        pdf.set_xy(x_pos + 1, y_pos)
-        pdf.cell(12, 7, field.get("label", ""), align="L")
-        pdf.set_font(font_main, "B", 7)
-        pdf.set_xy(x_pos + 13, y_pos)
-        pdf.cell(width_cell - 14, 7, str(field.get("value", "")), align="R")
+        # Nếu có dữ liệu cho ô này thì mới in chữ
+        if i < len(fields_data):
+            field = fields_data[i]
+            # In Label (ví dụ: Mã SP:)
+            pdf.set_font(font_main, "", 7)
+            pdf.set_xy(x_pos + 1, y_pos)
+            pdf.cell(12, 7, field.get("label", ""), align="L")
+            
+            # In Value (ví dụ: SP001)
+            pdf.set_font(font_main, "B", 7)
+            pdf.set_xy(x_pos + 13, y_pos)
+            pdf.cell(width_cell - 14, 7, str(field.get("value", "")), align="R")
 
-    # 4. QR Code
+    # --- 4. QR CODE ---
     qr = qrcode.QRCode(version=1, box_size=10, border=1)
     qr.add_data(qr_content)
     qr.make(fit=True)
@@ -118,7 +133,6 @@ def generate_complex_label(qr_content, title_text, fields_data):
     pdf.image(qr_buffer, x=71, y=1.5, w=27, h=27)
 
     return pdf.output()
-
 @app.route('/generate-labels', methods=['POST'])
 def process_webhook():
     DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID")
@@ -181,7 +195,6 @@ def process_webhook():
                 fields = [
                     {"label": "Mã SP:", "value": i_id},
                     {"label": "Số lô:", "value": new_lot_id},
-                    {"label": "Tổng SL:", "value": info["qty"]},
                     {"label": "Ngày:", "value": now_local.strftime("%d/%m/%Y")}
                 ]
                 pdf_bytes = generate_complex_label(str(label_id), info["name"], fields)
