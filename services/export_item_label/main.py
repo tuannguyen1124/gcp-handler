@@ -144,6 +144,15 @@ def process_webhook():
         service = get_drive_service()
         
         with engine.begin() as conn:
+            query_parent = sqlalchemy.text("""
+                SELECT po_id, qc_report_id, type 
+                FROM goods_receipt 
+                WHERE id = :gr_id
+            """)
+            parent = conn.execute(query_parent, {"gr_id": gr_id}).fetchone()
+            if not parent:
+                return jsonify({"status": "error", "message": "Goods Receipt not found"}), 404
+            
             query_details = sqlalchemy.text("""
                 SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
                 FROM goods_receipt_detail grd
@@ -156,12 +165,27 @@ def process_webhook():
                 # Chống trùng lặp
                 check = conn.execute(sqlalchemy.text("SELECT lot_id FROM goods_receipt_detail WHERE id = :id"), {"id": row.id}).fetchone()
                 if check and check[0]: continue
-
+                
+                source_id = parent.po_id
+                
                 # INSERT DB
                 new_lot_id = conn.execute(sqlalchemy.text("""
-                    INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status)
-                    VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC') RETURNING id
-                """), {"i_id": row.item_id, "qty": row.delivered_quantity, "now": now_local}).fetchone()[0]
+                    INSERT INTO item_lot (
+                        item_id, init_quantity, current_quantity, 
+                        created_at, updated_at, type, status, 
+                        source_id
+                    )
+                    VALUES (
+                        :i_id, :qty, :qty, 
+                        :now, :now, 'MH', 'WAITING_QC', 
+                        :s_id
+                    ) RETURNING id
+                """), {
+                    "i_id": row.item_id, 
+                    "qty": row.delivered_quantity, 
+                    "now": now_local,
+                    "s_id": source_id
+                }).fetchone()[0]
 
                 conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"), {"lot_id": new_lot_id, "id": row.id})
 
