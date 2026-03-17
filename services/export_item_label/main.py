@@ -2,6 +2,7 @@ import os
 import qrcode
 import pytz
 import sqlalchemy
+from sqlalchemy import bindparam  # Bắt buộc để fix lỗi expanding list
 from datetime import datetime
 from flask import Flask, request, jsonify
 from fpdf import FPDF
@@ -15,7 +16,7 @@ from google.auth import default
 
 app = Flask(__name__)
 
-# --- Cấu hình DB & Drive (Giữ nguyên logic của bạn) ---
+# --- Khởi tạo Service ---
 drive_service = None
 def get_drive_service():
     global drive_service
@@ -46,7 +47,6 @@ local_tz = pytz.timezone('Asia/Bangkok')
 
 # --- Hàm tạo Tem với logic canh giữa Vertical ---
 def generate_complex_label(qr_content, title_text, fields_data):
-    # Kích thước nhãn 100x30mm
     pdf = FPDF(unit="mm", format=(100, 30))
     pdf.set_margins(1, 1, 1)
     pdf.set_auto_page_break(auto=False)
@@ -65,37 +65,34 @@ def generate_complex_label(qr_content, title_text, fields_data):
             font_main, font_logo = "Roboto", "LogoFont"
     except: pass
 
-    # Khung viền
     pdf.rect(1, 1, 98, 28) 
-    pdf.line(70, 1, 70, 29) # Ngăn cách vùng QR
+    pdf.line(70, 1, 70, 29) 
 
-    # 1. Vẽ Logo DEWOO
+    # 1. Logo
     pdf.set_font(font_logo, "", 11)
     pdf.set_xy(2, 5)
     logo_w = pdf.get_string_width("DEWOO") + 3
     pdf.cell(logo_w, 6, "DEWOO", align="L")
 
-    # 2. Logic CANH GIỮA ITEM NAME THEO CHIỀU DỌC (Vertical Center)
-    # Vùng chứa title: x từ (2 + logo_w) đến 69, y từ 1 đến 15
+    # 2. Logic CANH GIỮA ITEM_NAME THEO CHIỀU DỌC
     title_x = 2 + logo_w
     title_width = 70 - title_x - 2
     pdf.set_font(font_main, "B", 8)
     
-    # Tính toán số dòng thực tế sẽ chiếm
+    # Tính toán chiều cao text để canh giữa dọc trong vùng 14mm (từ y=1 đến y=15)
     lines = pdf.multi_cell(title_width, 4, title_text, split_only=True)
     line_height = 4
     total_text_height = len(lines) * line_height
-    available_height = 14 # Vùng từ y=1 đến y=15
-    
-    # Tính y_start để text nằm giữa vùng 14mm
+    available_height = 14 
     y_start = 1 + (available_height - total_text_height) / 2
+    
     pdf.set_xy(title_x, y_start)
     pdf.multi_cell(title_width, line_height, title_text, align="L")
 
-    # 3. Vẽ các dòng thông tin phía dưới
+    # 3. Thông tin chi tiết
     y_starts = [15, 22]
-    pdf.line(1, 15, 70, 15) # Đường kẻ ngang giữa
-    pdf.line(35, 15, 35, 29) # Đường kẻ dọc ngăn cột thông tin
+    pdf.line(1, 15, 70, 15)
+    pdf.line(35, 15, 35, 29)
     
     for i, field in enumerate(fields_data[:4]):
         row_idx, col_idx = i // 2, i % 2
@@ -103,7 +100,6 @@ def generate_complex_label(qr_content, title_text, fields_data):
         x_pos = 1 if col_idx == 0 else 35
         width_cell = 34
         
-        pdf.line(1, y_pos, 70, y_pos)
         pdf.set_font(font_main, "", 7)
         pdf.set_xy(x_pos + 1, y_pos)
         pdf.cell(12, 7, field.get("label", ""), align="L")
@@ -144,33 +140,24 @@ def process_webhook():
         service = get_drive_service()
         
         with engine.begin() as conn:
-            # 1. Lấy thông tin phiếu nhập cha
-            query_parent = sqlalchemy.text("SELECT po_id FROM goods_receipt WHERE id = :gr_id")
-            parent = conn.execute(query_parent, {"gr_id": gr_id}).fetchone()
+            parent = conn.execute(sqlalchemy.text("SELECT po_id FROM goods_receipt WHERE id = :gr_id"), {"gr_id": gr_id}).fetchone()
             if not parent: return jsonify({"error": "GR Not Found"}), 404
             
-            # 2. Lấy danh sách detail
-            query_details = sqlalchemy.text("""
+            details = conn.execute(sqlalchemy.text("""
                 SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
                 FROM goods_receipt_detail grd
                 JOIN item i ON grd.item_id = i.id
                 WHERE grd.parent_id = :gr_id AND grd.lot_id IS NULL
-            """)
-            details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
+            """), {"gr_id": gr_id}).fetchall()
             
-            # 3. Nhóm các item_id trùng nhau trong cùng GR cha
+            # Gom nhóm item_id
             summary = {}
             for row in details:
                 if row.item_id not in summary:
-                    summary[row.item_id] = {
-                        "name": row.item_name, 
-                        "qty": 0, 
-                        "ids": []
-                    }
+                    summary[row.item_id] = {"name": row.item_name, "qty": 0, "ids": []}
                 summary[row.item_id]["qty"] += row.delivered_quantity
                 summary[row.item_id]["ids"].append(row.id)
 
-            # 4. Xử lý từng nhóm sản phẩm để tạo Lô (Lot) duy nhất cho mỗi mã hàng trong đợt này
             for i_id, info in summary.items():
                 # Tạo 1 Item Lot
                 new_lot_id = conn.execute(sqlalchemy.text("""
@@ -178,24 +165,26 @@ def process_webhook():
                     VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC', :s_id) RETURNING id
                 """), {"i_id": i_id, "qty": info["qty"], "now": now_local, "s_id": parent.po_id}).fetchone()[0]
 
-                # Update tất cả detail con thuộc mã hàng này về chung 1 lot_id
-                conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :l_id WHERE id IN :ids"), 
-                             {"l_id": new_lot_id, "ids": tuple(info["ids"])})
+                # FIX LỖI 42601 Ở ĐÂY: Sử dụng expanding=True cho WHERE IN
+                stmt_update = sqlalchemy.text("""
+                    UPDATE goods_receipt_detail SET lot_id = :l_id WHERE id IN :ids
+                """).bindparams(bindparam("ids", expanding=True))
+                conn.execute(stmt_update, {"l_id": new_lot_id, "ids": info["ids"]})
 
-                # Tạo 1 Tem (Label) tổng cho mã hàng này
+                # Tạo Label
                 label_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
                     VALUES (:i_id, :gr_id, :lot_id, 'MH', 'NEW', :now) RETURNING id
                 """), {"i_id": i_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
 
-                # PDF & Drive
-                dynamic_fields = [
+                # In Tem gộp
+                fields = [
                     {"label": "Mã SP:", "value": i_id},
                     {"label": "Số lô:", "value": new_lot_id},
                     {"label": "Tổng SL:", "value": info["qty"]},
-                    {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y")}
+                    {"label": "Ngày:", "value": now_local.strftime("%d/%m/%Y")}
                 ]
-                pdf_bytes = generate_complex_label(str(label_id), info["name"], dynamic_fields)
+                pdf_bytes = generate_complex_label(str(label_id), info["name"], fields)
                 
                 media = MediaIoBaseUpload(BytesIO(pdf_bytes), mimetype='application/pdf')
                 drive_file = service.files().create(
@@ -206,11 +195,10 @@ def process_webhook():
                 conn.execute(sqlalchemy.text("UPDATE item_label SET pdf_drive_id = :d_id WHERE id = :id"), 
                              {"d_id": drive_file.get('id'), "id": label_id})
 
-        return jsonify({"status": "success", "processed_items": len(summary)}), 200
+        return jsonify({"status": "success", "processed_unique_items": len(summary)}), 200
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
