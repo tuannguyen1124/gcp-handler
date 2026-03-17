@@ -162,33 +162,62 @@ def process_webhook():
             details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
 
             for row in details:
-                # Chống trùng lặp
+                # 1. Chống trùng lặp trên chính goods_receipt_detail (đã xử lý trước đó hay chưa)
                 check = conn.execute(sqlalchemy.text("SELECT lot_id FROM goods_receipt_detail WHERE id = :id"), {"id": row.id}).fetchone()
                 if check and check[0]: continue
                 
                 source_id = parent.po_id
                 
-                # INSERT DB
-                new_lot_id = conn.execute(sqlalchemy.text("""
-                    INSERT INTO item_lot (
-                        item_id, init_quantity, current_quantity, 
-                        created_at, updated_at, type, status, 
-                        source_id
-                    )
-                    VALUES (
-                        :i_id, :qty, :qty, 
-                        :now, :now, 'MH', 'WAITING_QC', 
-                        :s_id
-                    ) RETURNING id
-                """), {
-                    "i_id": row.item_id, 
-                    "qty": row.delivered_quantity, 
-                    "now": now_local,
-                    "s_id": source_id
-                }).fetchone()[0]
+                # 2. LOGIC MỚI: Kiểm tra xem Item này đã có Lot cho PO này chưa
+                # Chúng ta tìm Lot của sản phẩm này, thuộc PO này và có type là 'MH'
+                existing_lot = conn.execute(sqlalchemy.text("""
+                    SELECT id, init_quantity, current_quantity 
+                    FROM item_lot 
+                    WHERE item_id = :i_id AND source_id = :s_id AND type = 'MH'
+                    LIMIT 1
+                """), {"i_id": row.item_id, "s_id": source_id}).fetchone()
 
+                if existing_lot:
+                    # Nếu đã tồn tại Lot: Cập nhật cộng dồn số lượng
+                    new_lot_id = existing_lot.id
+                    conn.execute(sqlalchemy.text("""
+                        UPDATE item_lot 
+                        SET init_quantity = init_quantity + :qty,
+                            current_quantity = current_quantity + :qty,
+                            updated_at = :now
+                        WHERE id = :lot_id
+                    """), {
+                        "qty": row.delivered_quantity,
+                        "now": now_local,
+                        "lot_id": new_lot_id
+                    })
+                    print(f"DEBUG: Updated existing lot {new_lot_id} for item {row.item_id}")
+                else:
+                    # Nếu chưa có: Tạo mới hoàn toàn
+                    new_lot_id = conn.execute(sqlalchemy.text("""
+                        INSERT INTO item_lot (
+                            item_id, init_quantity, current_quantity, 
+                            created_at, updated_at, type, status, 
+                            source_id
+                        )
+                        VALUES (
+                            :i_id, :qty, :qty, 
+                            :now, :now, 'MH', 'WAITING_QC', 
+                            :s_id
+                        ) RETURNING id
+                    """), {
+                        "i_id": row.item_id, 
+                        "qty": row.delivered_quantity, 
+                        "now": now_local,
+                        "s_id": source_id
+                    }).fetchone()[0]
+                    print(f"DEBUG: Created new lot {new_lot_id} for item {row.item_id}")
+
+                # 3. Cập nhật ngược lại goods_receipt_detail
                 conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"), {"lot_id": new_lot_id, "id": row.id})
 
+                # 4. Tạo Label (Tem)
+                # Lưu ý: Mỗi dòng detail vẫn ra 1 tem riêng, nhưng chung số Lô (lot_id)
                 label_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
                     VALUES (:i_id, :gr_id, :lot_id, 'MH', 'NEW', :now) RETURNING id
