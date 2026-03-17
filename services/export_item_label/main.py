@@ -225,7 +225,7 @@ def process_webhook():
                 dynamic_fields = [
                     {"label": "Mã SP:", "value": item_id},
                     {"label": "Số lô:", "value": new_lot_id},
-                    {"label": "Tổng SL:", "value": f"{qty} (Gộp)"},
+                    {"label": "Tổng SL:", "value": qty},
                     {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
                 ]
                 pdf_content = generate_complex_label(str(label_id), info["item_name"], dynamic_fields)
