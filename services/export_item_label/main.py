@@ -161,85 +161,84 @@ def process_webhook():
             """)
             details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
 
+            item_summary = {}
             for row in details:
-                # 1. Chống trùng lặp trên chính goods_receipt_detail (đã xử lý trước đó hay chưa)
+                # Kiểm tra nếu dòng này đã có lot_id rồi thì bỏ qua (chống trùng lặp khi retry webhook)
                 check = conn.execute(sqlalchemy.text("SELECT lot_id FROM goods_receipt_detail WHERE id = :id"), {"id": row.id}).fetchone()
-                if check and check[0]: continue
+                if check and check[0]: 
+                    continue
                 
+                i_id = row.item_id
+                if i_id not in item_summary:
+                    item_summary[i_id] = {
+                        "total_qty": 0,
+                        "item_name": row.item_name,
+                        "detail_ids": [] # Lưu lại danh sách ID để update ngược lại sau
+                    }
+                item_summary[i_id]["total_qty"] += row.delivered_quantity
+                item_summary[i_id]["detail_ids"].append(row.id)
+
+            # BƯỚC 2: Thực thi ghi dữ liệu vào Database cho từng nhóm Item đã gom
+            for item_id, info in item_summary.items():
                 source_id = parent.po_id
+                qty = info["total_qty"]
                 
-                # 2. LOGIC MỚI: Kiểm tra xem Item này đã có Lot cho PO này chưa
-                # Chúng ta tìm Lot của sản phẩm này, thuộc PO này và có type là 'MH'
-                existing_lot = conn.execute(sqlalchemy.text("""
-                    SELECT id, init_quantity, current_quantity 
-                    FROM item_lot 
-                    WHERE item_id = :i_id AND source_id = :s_id AND type = 'MH'
-                    LIMIT 1
-                """), {"i_id": row.item_id, "s_id": source_id}).fetchone()
+                # 2.1 Tạo 1 Item Lot duy nhất cho mã hàng này trong GR hiện tại
+                new_lot_id = conn.execute(sqlalchemy.text("""
+                    INSERT INTO item_lot (
+                        item_id, init_quantity, current_quantity, 
+                        created_at, updated_at, type, status, 
+                        source_id
+                    )
+                    VALUES (
+                        :i_id, :qty, :qty, 
+                        :now, :now, 'MH', 'WAITING_QC', 
+                        :s_id
+                    ) RETURNING id
+                """), {
+                    "i_id": item_id, 
+                    "qty": qty, 
+                    "now": now_local,
+                    "s_id": source_id
+                }).fetchone()[0]
 
-                if existing_lot:
-                    # Nếu đã tồn tại Lot: Cập nhật cộng dồn số lượng
-                    new_lot_id = existing_lot.id
-                    conn.execute(sqlalchemy.text("""
-                        UPDATE item_lot 
-                        SET init_quantity = init_quantity + :qty,
-                            current_quantity = current_quantity + :qty,
-                            updated_at = :now
-                        WHERE id = :lot_id
-                    """), {
-                        "qty": row.delivered_quantity,
-                        "now": now_local,
-                        "lot_id": new_lot_id
-                    })
-                    print(f"DEBUG: Updated existing lot {new_lot_id} for item {row.item_id}")
-                else:
-                    # Nếu chưa có: Tạo mới hoàn toàn
-                    new_lot_id = conn.execute(sqlalchemy.text("""
-                        INSERT INTO item_lot (
-                            item_id, init_quantity, current_quantity, 
-                            created_at, updated_at, type, status, 
-                            source_id
-                        )
-                        VALUES (
-                            :i_id, :qty, :qty, 
-                            :now, :now, 'MH', 'WAITING_QC', 
-                            :s_id
-                        ) RETURNING id
-                    """), {
-                        "i_id": row.item_id, 
-                        "qty": row.delivered_quantity, 
-                        "now": now_local,
-                        "s_id": source_id
-                    }).fetchone()[0]
-                    print(f"DEBUG: Created new lot {new_lot_id} for item {row.item_id}")
+                # 2.2 Cập nhật lot_id cho tất cả các dòng detail có cùng item_id đó
+                conn.execute(sqlalchemy.text("""
+                    UPDATE goods_receipt_detail 
+                    SET lot_id = :lot_id 
+                    WHERE id IN :id_list
+                """), {"lot_id": new_lot_id, "id_list": tuple(info["detail_ids"])})
 
-                # 3. Cập nhật ngược lại goods_receipt_detail
-                conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"), {"lot_id": new_lot_id, "id": row.id})
-
-                # 4. Tạo Label (Tem)
-                # Lưu ý: Mỗi dòng detail vẫn ra 1 tem riêng, nhưng chung số Lô (lot_id)
+                # 2.3 Tạo 1 Label (Tem) đại diện cho cả lô hàng của sản phẩm đó trong lượt nhập này
+                # Nếu bạn muốn mỗi dòng con vẫn 1 tem thì đưa vào vòng lặp info["detail_ids"]
                 label_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
                     VALUES (:i_id, :gr_id, :lot_id, 'MH', 'NEW', :now) RETURNING id
-                """), {"i_id": row.item_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
+                """), {
+                    "i_id": item_id, 
+                    "gr_id": gr_id, 
+                    "lot_id": new_lot_id, 
+                    "now": now_local
+                }).fetchone()[0]
 
-                # PDF & DRIVE
+                # 2.4 Sinh PDF và Upload lên Drive
                 dynamic_fields = [
-                    {"label": "Mã SP:", "value": row.item_id},
+                    {"label": "Mã SP:", "value": item_id},
                     {"label": "Số lô:", "value": new_lot_id},
+                    {"label": "Tổng SL:", "value": f"{qty} (Gộp)"},
                     {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
                 ]
-                pdf_content = generate_complex_label(str(label_id), row.item_name, dynamic_fields)
+                pdf_content = generate_complex_label(str(label_id), info["item_name"], dynamic_fields)
 
-                file_metadata = {'name': f"{label_id}.pdf", 'parents': [DRIVE_FOLDER_ID]}
+                file_metadata = {'name': f"Label_{label_id}_{item_id}.pdf", 'parents': [DRIVE_FOLDER_ID]}
                 media = MediaIoBaseUpload(BytesIO(pdf_content), mimetype='application/pdf')
                 
-                drive_file = service.files().create(body=file_metadata, media_body=media, fields='id',supportsAllDrives=True).execute()
+                drive_file = service.files().create(body=file_metadata, media_body=media, fields='id', supportsAllDrives=True).execute()
                 drive_id = drive_file.get('id')
                 
                 conn.execute(sqlalchemy.text("UPDATE item_label SET pdf_drive_id = :drive_id WHERE id = :id"), {"drive_id": drive_id, "id": label_id})
 
-        return jsonify({"status": "success"}), 200
+        return jsonify({"status": "success", "message": f"Processed {len(item_summary)} unique items"}), 200
     except Exception as e:
         # In chi tiết lỗi và vị trí dòng bị lỗi (traceback) ra console
         error_msg = traceback.format_exc()
