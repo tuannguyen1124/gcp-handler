@@ -167,14 +167,15 @@ def process_webhook():
             parent = conn.execute(sqlalchemy.text("SELECT po_id FROM goods_receipt WHERE id = :gr_id"), {"gr_id": gr_id}).fetchone()
             if not parent: return jsonify({"error": "GR Not Found"}), 404
             
+            # --- LOGIC UPDATE: Ghép type_id.name với item.name ---
             details = conn.execute(sqlalchemy.text("""
-                SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
+                SELECT grd.id, grd.item_id, (it.name || ' - ' || i.name) as item_name, grd.delivered_quantity
                 FROM goods_receipt_detail grd
                 JOIN item i ON grd.item_id = i.id
+                LEFT JOIN item_type it ON i.type_id = it.id
                 WHERE grd.parent_id = :gr_id AND grd.lot_id IS NULL
             """), {"gr_id": gr_id}).fetchall()
             
-            # Gom nhóm item_id
             summary = {}
             for row in details:
                 if row.item_id not in summary:
@@ -189,7 +190,6 @@ def process_webhook():
                     VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC', :s_id) RETURNING id
                 """), {"i_id": i_id, "qty": info["qty"], "now": now_local, "s_id": parent.po_id}).fetchone()[0]
 
-                # FIX LỖI 42601 Ở ĐÂY: Sử dụng expanding=True cho WHERE IN
                 stmt_update = sqlalchemy.text("""
                     UPDATE goods_receipt_detail SET lot_id = :l_id WHERE id IN :ids
                 """).bindparams(bindparam("ids", expanding=True))
