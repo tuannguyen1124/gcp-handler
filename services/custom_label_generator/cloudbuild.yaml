@@ -31,7 +31,7 @@ steps:
       - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root"
       # Lấy mật khẩu và user từ Secret Manager
       - "--set-secrets"
-      - "APPSHEET_SECRET=APPSHEET_SECRET_ACCESS_KEY:latest,DRIVE_FOLDER_ID=DRIVE_FOLDER_ID:latest"
+      - "APPSHEET_SECRET=APPSHEET_SECRET_ACCESS_KEY:latest,CUSTOM_LABEL_DRIVE_FOLDER_ID=CUSTOM_LABEL_DRIVE_FOLDER_ID:latest"
       - "--allow-unauthenticated"
       - "--quiet"
 
