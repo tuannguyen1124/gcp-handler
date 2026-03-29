@@ -105,34 +105,38 @@ def generate_complex_label(qr_content, title_text, fields_data):
 
     return pdf.output()
 
-# --- WEBHOOK ENDPOINT (DỰA TRÊN MẪU CŨ) ---
 @app.route('/generate-label', methods=['POST'])
 def process_webhook():
     DRIVE_FOLDER_ID = os.environ.get("CUSTOM_LABEL_DRIVE_FOLDER_ID")
     expected_secret = os.environ.get("APPSHEET_SECRET")
     client_secret = request.headers.get("X-Custom-Auth")
     
-    # Auth check
     if not client_secret or client_secret != expected_secret:
         return jsonify({"error": "Unauthorized"}), 403
     
     data = request.get_json(silent=True) or {}
-    
-    # Nhận các tham số mới từ AppSheet
     qr_id = data.get("id")
     item_label = data.get("item_label")
-    fields = data.get("fields", []) # Mảng các object {"label": "...", "value": "..."}
+    raw_fields = data.get("fields", [])
+
+    # --- LOGIC QUAN TRỌNG: Lọc bỏ các field rỗng ---
+    # Chỉ giữ lại những cặp mà label không trống và không phải giá trị rỗng của AppSheet
+    fields = []
+    for f in raw_fields:
+        label = str(f.get("label", "")).strip()
+        # Loại bỏ nếu label trống hoặc chứa placeholder chưa điền của AppSheet
+        if label and not label.startswith("<<"):
+            fields.append(f)
+    # ----------------------------------------------
 
     if not qr_id or not item_label:
         return jsonify({"status": "error", "message": "Missing id or item_label"}), 400
 
     try:
         service = get_drive_service()
-        
-        # Tạo PDF bằng logic cũ nhưng với data mới
+        # Gọi hàm tạo PDF với danh sách fields đã được lọc sạch
         pdf_bytes = generate_complex_label(str(qr_id), item_label, fields)
         
-        # Upload lên Google Drive
         media = MediaIoBaseUpload(BytesIO(pdf_bytes), mimetype='application/pdf')
         file_name = f"Label_{qr_id}.pdf"
         
@@ -145,13 +149,11 @@ def process_webhook():
         
         return jsonify({
             "status": "success", 
-            "file_id": drive_file.get('id'),
-            "qr_id": qr_id
+            "file_id": drive_file.get('id')
         }), 200
 
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500
-
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
