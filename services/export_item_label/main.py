@@ -72,7 +72,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
     pdf.line(1, 22, 70, 22)    # Đường kẻ ngang chia đôi 2 hàng Info (Border-bottom hàng 1)
 
     # --- 2. LOGO DEWOO ---
-    pdf.set_font(font_logo, "", 11)
+    pdf.set_font(font_logo, "", 9)
     pdf.set_xy(2, 5)
     logo_w = pdf.get_string_width("DEWOO") + 3
     pdf.cell(logo_w, 6, "DEWOO", align="L")
