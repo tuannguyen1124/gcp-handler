@@ -106,7 +106,7 @@ def generate_complex_label(qr_content, title_text, fields_data):
     return pdf.output()
 
 # --- WEBHOOK ENDPOINT (DỰA TRÊN MẪU CŨ) ---
-@app.route('/generate-labels', methods=['POST'])
+@app.route('/generate-label', methods=['POST'])
 def process_webhook():
     DRIVE_FOLDER_ID = os.environ.get("CUSTOM_LABEL_DRIVE_FOLDER_ID")
     expected_secret = os.environ.get("APPSHEET_SECRET")
