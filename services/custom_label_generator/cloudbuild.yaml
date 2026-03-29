@@ -14,7 +14,7 @@ steps:
     args:
       - "run"
       - "deploy"
-      - "custom_label_generator-service"
+      - "custom-label-generator-service"
       - "--image"
       - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/custom_label_generator:$SHORT_SHA"
       - "--region"
