@@ -90,8 +90,8 @@ def generate_po():
                         :parent_id,
                         prd.item_id,
                         prd.quantity,
-                        COALESCE(vp.unit_price, 0),
-                        (prd.quantity * COALESCE(vp.unit_price, 0)),
+                        COALESCE(vp.current_unit_price, vp.current_unit_dollar_price, 0),
+                        (prd.quantity * COALESCE(vp.current_unit_price, vp.current_unit_dollar_price, 0)),
                         prd.expected_delivery_date,
                         prd.is_priority
                     FROM purchase_requisition_detail prd
@@ -106,6 +106,7 @@ def generate_po():
                             AND po_check.status NOT IN ('Từ chối duyệt', 'Đã hủy', 'Đã đóng')
                             AND po_check.id != :parent_id)
                 """)
+                
                 conn.execute(insert_po_detail, {
                     "parent_id": parent_id,
                     "pr_id": pr_id,
