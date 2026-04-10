@@ -1,0 +1,39 @@
+steps:
+  # Bước 1: Build Image bằng Kaniko
+  - name: "gcr.io/kaniko-project/executor"
+    args:
+      - --destination=asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/custom_label_generator:$SHORT_SHA
+      - --dockerfile=Dockerfile
+      - --context=dir://services/custom_label_generator
+      - --cache=true
+      - --cache-ttl=24h
+
+  # Bước 2: Deploy lên Cloud Run
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: gcloud
+    args:
+      - "run"
+      - "deploy"
+      - "custom-label-generator-service"
+      - "--image"
+      - "asia-southeast1-docker.pkg.dev/$PROJECT_ID/cloudrun-repos/custom_label_generator:$SHORT_SHA"
+      - "--region"
+      - "asia-southeast1"
+      # Thêm các tham số tối ưu hóa để tránh timeout khi khởi động
+      - "--timeout=300"
+      - "--cpu=1"
+      - "--memory=512Mi"
+      # Mở cổng kết nối tới Cloud SQL
+      - "--add-cloudsql-instances"
+      - "stoked-reality-484408-i7:asia-southeast1:dewoo-root"
+      # Thiết lập biến môi trường
+      - "--set-env-vars"
+      - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root"
+      # Lấy mật khẩu và user từ Secret Manager
+      - "--set-secrets"
+      - "APPSHEET_SECRET=APPSHEET_SECRET_ACCESS_KEY:latest,CUSTOM_LABEL_DRIVE_FOLDER_ID=CUSTOM_LABEL_DRIVE_FOLDER_ID:latest"
+      - "--allow-unauthenticated"
+      - "--quiet"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

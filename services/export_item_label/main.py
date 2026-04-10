@@ -2,11 +2,11 @@ import os
 import qrcode
 import pytz
 import sqlalchemy
+from sqlalchemy import bindparam  # Bắt buộc để fix lỗi expanding list
 from datetime import datetime
 from flask import Flask, request, jsonify
 from fpdf import FPDF
 from io import BytesIO
-from PIL import Image
 import traceback
 
 # Google Drive API
@@ -16,9 +16,8 @@ from google.auth import default
 
 app = Flask(__name__)
 
-# Khởi tạo Drive Service (Lazy initialization để tránh lỗi khi khởi động)
+# --- Khởi tạo Service ---
 drive_service = None
-
 def get_drive_service():
     global drive_service
     if drive_service is None:
@@ -26,9 +25,7 @@ def get_drive_service():
         drive_service = build('drive', 'v3', credentials=credentials)
     return drive_service
 
-# Biến toàn cục cho DB Engine
 db_engine = None
-
 def get_db_engine():
     global db_engine
     if db_engine is None:
@@ -36,7 +33,6 @@ def get_db_engine():
         db_pass = os.environ.get("DB_PASS")
         db_name = os.environ.get("DB_NAME")
         instance_connection_name = os.environ.get("INSTANCE_CONNECTION_NAME")
-        
         db_url = sqlalchemy.engine.url.URL.create(
             drivername="postgresql+pg8000",
             username=db_user,
@@ -55,57 +51,87 @@ def generate_complex_label(qr_content, title_text, fields_data):
     pdf.set_auto_page_break(auto=False)
     pdf.add_page()
     
-    # Logic Load Font an toàn
     curr_dir = os.path.dirname(os.path.abspath(__file__))
     font_main, font_logo = "Arial", "Arial"
-    
     try:
-        # Đường dẫn tới các file font
         f_reg = os.path.join(curr_dir, "Roboto-Regular.ttf")
         f_bold = os.path.join(curr_dir, "Roboto-Bold.ttf")
         f_logo = os.path.join(curr_dir, "Conthrax-SemiBold.otf")
-
-        if os.path.exists(f_reg) and os.path.exists(f_bold) and os.path.exists(f_logo):
+        if os.path.exists(f_reg):
             pdf.add_font("Roboto", "", f_reg)
             pdf.add_font("Roboto", "B", f_bold)
             pdf.add_font("LogoFont", "", f_logo)
             font_main, font_logo = "Roboto", "LogoFont"
-        else:
-            print(f"Warning: Fonts not found at {curr_dir}. Using fallback fonts.")
-    except Exception as e:
-        print(f"Error loading fonts: {e}")
+    except: pass
 
-    # --- Vẽ nhãn (Giữ nguyên logic của bạn) ---
-    pdf.set_draw_color(0, 0, 0)
+    # --- 1. VẼ KHUNG CỐ ĐỊNH ---
     pdf.set_line_width(0.3)
-    pdf.rect(1, 1, 98, 28)        
-    pdf.line(70, 1, 70, 29)       
+    pdf.rect(1, 1, 98, 28)     # Khung bao ngoài
+    pdf.line(70, 1, 70, 29)    # Ngăn cách vùng QR bên phải
+    pdf.line(1, 15, 70, 15)    # Đường kẻ ngang ngăn cách Title và Info
+    pdf.line(1, 22, 70, 22)    # Đường kẻ ngang chia đôi 2 hàng Info (Border-bottom hàng 1)
 
-    pdf.set_font(font_logo, "", 10)
-    pdf.set_xy(2, 5) 
-    logo_w = pdf.get_string_width("DEWOO") + 2
+    # --- 2. LOGO DEWOO ---
+    pdf.set_font(font_logo, "", 9)
+    pdf.set_xy(2, 5)
+    logo_w = pdf.get_string_width("DEWOO") + 3
     pdf.cell(logo_w, 6, "DEWOO", align="L")
 
+    # --- 3. CANH GIỮA ITEM_NAME (VERTICAL CENTER) ---
+    title_x = 2 + logo_w
+    title_width = 70 - title_x - 2
     pdf.set_font(font_main, "B", 8)
-    pdf_w_title = 70 - (2 + logo_w + 1) - 1
-    pdf.set_xy(2 + logo_w + 1, 3)
-    pdf.multi_cell(pdf_w_title, 3.5, title_text, align="L")
+    lines = pdf.multi_cell(title_width, 4, title_text, split_only=True)
+    total_text_height = len(lines) * 3.8
+    y_start = 1 + (14 - total_text_height) / 2
+    pdf.set_xy(title_x, y_start)
+    pdf.multi_cell(title_width, 3.8, title_text, align="L")
 
-    y_starts = [15, 22]
-    pdf.line(35, 15, 35, 22)
-    for i, field in enumerate(fields_data[:4]):
-        row_idx, col_idx = i // 2, i % 2
-        y_pos = y_starts[row_idx]
-        is_merged = (len(fields_data) == 1 and i == 0) or (len(fields_data) == 3 and i == 2)
-        x_pos, width_cell = (1, 69) if is_merged else (1 if col_idx == 0 else 35, 34)
-        pdf.line(1, y_pos, 70, y_pos)
+    # --- 4. LOGIC VẼ GRID ĐỘNG (DYNAMIC BORDER) ---
+    num_fields = len(fields_data)
+    
+    # Vẽ vách ngăn dọc cho Hàng 1 (Chỉ vẽ nếu có từ 2 fields trở lên)
+    if num_fields >= 2:
+        pdf.line(35, 15, 35, 22)
+    
+    # Vẽ vách ngăn dọc cho Hàng 2 (Chỉ vẽ nếu có đúng 4 fields)
+    if num_fields == 4:
+        pdf.line(35, 22, 35, 29)
+
+    # --- 5. ĐỔ DỮ LIỆU VÀO Ô ---
+    for i in range(min(num_fields, 4)):
+        field = fields_data[i]
+        
+        # Xác định tọa độ và độ rộng ô dựa trên số lượng field
+        if num_fields == 1:
+            # Field duy nhất gộp cả hàng 1
+            x_pos, y_pos, w_cell = 1, 15, 69
+        elif num_fields == 2:
+            # 2 fields chia đôi hàng 1
+            x_pos, y_pos, w_cell = (1 if i == 0 else 35), 15, 34
+        elif num_fields == 3:
+            # Hàng 1 chia đôi (i=0,1), Hàng 2 gộp (i=2)
+            if i < 2:
+                x_pos, y_pos, w_cell = (1 if i == 0 else 35), 15, 34
+            else:
+                x_pos, y_pos, w_cell = 1, 22, 69
+        else: # num_fields >= 4
+            # Chia 2 hàng 2 cột
+            row = i // 2
+            col = i % 2
+            x_pos, y_pos, w_cell = (1 if col == 0 else 35), (15 if row == 0 else 22), 34
+
+        # In Label
         pdf.set_font(font_main, "", 7)
         pdf.set_xy(x_pos + 1, y_pos)
-        pdf.cell(12, 7, field.get("label", ""), align="L")
+        pdf.cell(15, 7, field.get("label", ""), align="L")
+        
+        # In Value (Căn phải theo độ rộng ô tương ứng)
         pdf.set_font(font_main, "B", 7)
-        pdf.set_xy(x_pos + 13, y_pos)
-        pdf.cell(width_cell - 14, 7, str(field.get("value", "")), align="R")
+        pdf.set_xy(x_pos + 1, y_pos)
+        pdf.cell(w_cell - 2, 7, str(field.get("value", "")), align="R")
 
+    # --- 6. QR CODE (Giữ nguyên) ---
     qr = qrcode.QRCode(version=1, box_size=10, border=1)
     qr.add_data(qr_content)
     qr.make(fit=True)
@@ -123,12 +149,6 @@ def process_webhook():
     expected_secret = os.environ.get("APPSHEET_SECRET")
     client_secret = request.headers.get("X-Custom-Auth")
     
-    print(f"DEBUG: Webhook gọi với Folder ID: {DRIVE_FOLDER_ID}")
-    
-    if not DRIVE_FOLDER_ID:
-        print("ERROR: Không tìm thấy DRIVE_FOLDER_ID trong biến môi trường!")
-        return jsonify({"error": "Config error"}), 500
-
     if not client_secret or client_secret != expected_secret:
         return jsonify({"error": "Unauthorized"}), 403
     
@@ -144,84 +164,64 @@ def process_webhook():
         service = get_drive_service()
         
         with engine.begin() as conn:
-            query_parent = sqlalchemy.text("""
-                SELECT po_id, qc_report_id, type 
-                FROM goods_receipt 
-                WHERE id = :gr_id
-            """)
-            parent = conn.execute(query_parent, {"gr_id": gr_id}).fetchone()
-            if not parent:
-                return jsonify({"status": "error", "message": "Goods Receipt not found"}), 404
+            parent = conn.execute(sqlalchemy.text("SELECT po_id FROM goods_receipt WHERE id = :gr_id"), {"gr_id": gr_id}).fetchone()
+            if not parent: return jsonify({"error": "GR Not Found"}), 404
             
-            query_details = sqlalchemy.text("""
-                SELECT grd.id, grd.item_id, i.name as item_name, grd.delivered_quantity
+            # --- LOGIC UPDATE: Ghép type_id.name với item.name ---
+            details = conn.execute(sqlalchemy.text("""
+                SELECT grd.id, grd.item_id, (it.name || ' - ' || i.name) as item_name, grd.delivered_quantity
                 FROM goods_receipt_detail grd
                 JOIN item i ON grd.item_id = i.id
-                WHERE grd.parent_id = :gr_id
-            """)
-            details = conn.execute(query_details, {"gr_id": gr_id}).fetchall()
-
+                LEFT JOIN item_type it ON i.type_id = it.id
+                WHERE grd.parent_id = :gr_id AND grd.lot_id IS NULL
+            """), {"gr_id": gr_id}).fetchall()
+            
+            summary = {}
             for row in details:
-                # Chống trùng lặp
-                check = conn.execute(sqlalchemy.text("SELECT lot_id FROM goods_receipt_detail WHERE id = :id"), {"id": row.id}).fetchone()
-                if check and check[0]: continue
-                
-                source_id = parent.po_id
-                
-                # INSERT DB
+                if row.item_id not in summary:
+                    summary[row.item_id] = {"name": row.item_name, "qty": 0, "ids": []}
+                summary[row.item_id]["qty"] += row.delivered_quantity
+                summary[row.item_id]["ids"].append(row.id)
+
+            for i_id, info in summary.items():
+                # Tạo 1 Item Lot
                 new_lot_id = conn.execute(sqlalchemy.text("""
-                    INSERT INTO item_lot (
-                        item_id, init_quantity, current_quantity, 
-                        created_at, updated_at, type, status, 
-                        source_id
-                    )
-                    VALUES (
-                        :i_id, :qty, :qty, 
-                        :now, :now, 'MH', 'WAITING_QC', 
-                        :s_id
-                    ) RETURNING id
-                """), {
-                    "i_id": row.item_id, 
-                    "qty": row.delivered_quantity, 
-                    "now": now_local,
-                    "s_id": source_id
-                }).fetchone()[0]
+                    INSERT INTO item_lot (item_id, init_quantity, current_quantity, created_at, updated_at, type, status, source_id)
+                    VALUES (:i_id, :qty, :qty, :now, :now, 'MH', 'WAITING_QC', :s_id) RETURNING id
+                """), {"i_id": i_id, "qty": info["qty"], "now": now_local, "s_id": parent.po_id}).fetchone()[0]
 
-                conn.execute(sqlalchemy.text("UPDATE goods_receipt_detail SET lot_id = :lot_id WHERE id = :id"), {"lot_id": new_lot_id, "id": row.id})
+                stmt_update = sqlalchemy.text("""
+                    UPDATE goods_receipt_detail SET lot_id = :l_id WHERE id IN :ids
+                """).bindparams(bindparam("ids", expanding=True))
+                conn.execute(stmt_update, {"l_id": new_lot_id, "ids": info["ids"]})
 
+                # Tạo Label
                 label_id = conn.execute(sqlalchemy.text("""
                     INSERT INTO item_label (item_id, goods_receipt_id, lot_id, type, status, created_at)
                     VALUES (:i_id, :gr_id, :lot_id, 'MH', 'NEW', :now) RETURNING id
-                """), {"i_id": row.item_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
+                """), {"i_id": i_id, "gr_id": gr_id, "lot_id": new_lot_id, "now": now_local}).fetchone()[0]
 
-                # PDF & DRIVE
-                dynamic_fields = [
-                    {"label": "Mã SP:", "value": row.item_id},
+                # In Tem gộp
+                fields = [
+                    {"label": "Mã SP:", "value": i_id},
                     {"label": "Số lô:", "value": new_lot_id},
-                    {"label": "Ngày tạo:", "value": now_local.strftime("%d/%m/%Y %H:%M")}
+                    {"label": "Ngày:", "value": now_local.strftime("%d/%m/%Y")}
                 ]
-                pdf_content = generate_complex_label(str(label_id), row.item_name, dynamic_fields)
-
-                file_metadata = {'name': f"{label_id}.pdf", 'parents': [DRIVE_FOLDER_ID]}
-                media = MediaIoBaseUpload(BytesIO(pdf_content), mimetype='application/pdf')
+                pdf_bytes = generate_complex_label(str(label_id), info["name"], fields)
                 
-                drive_file = service.files().create(body=file_metadata, media_body=media, fields='id',supportsAllDrives=True).execute()
-                drive_id = drive_file.get('id')
+                media = MediaIoBaseUpload(BytesIO(pdf_bytes), mimetype='application/pdf')
+                drive_file = service.files().create(
+                    body={'name': f"Label_{label_id}.pdf", 'parents': [DRIVE_FOLDER_ID]},
+                    media_body=media, fields='id', supportsAllDrives=True
+                ).execute()
                 
-                conn.execute(sqlalchemy.text("UPDATE item_label SET pdf_drive_id = :drive_id WHERE id = :id"), {"drive_id": drive_id, "id": label_id})
+                conn.execute(sqlalchemy.text("UPDATE item_label SET pdf_drive_id = :d_id WHERE id = :id"), 
+                             {"d_id": drive_file.get('id'), "id": label_id})
 
-        return jsonify({"status": "success"}), 200
+        return jsonify({"status": "success", "processed_unique_items": len(summary)}), 200
     except Exception as e:
-        # In chi tiết lỗi và vị trí dòng bị lỗi (traceback) ra console
-        error_msg = traceback.format_exc()
-        print(f"CRITICAL ERROR:\n{error_msg}") 
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-@app.route('/health', methods=['GET'])
-def health_check():
-    return "OK", 200
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
 
 if __name__ == "__main__":
-    # Quan trọng: Lấy port từ env để Cloud Run không báo lỗi
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
