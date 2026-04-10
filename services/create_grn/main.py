@@ -8,7 +8,7 @@ app = Flask(__name__)
 def connect_db():
     db_user= os.environ.get("DB_USER", "postgres")
     db_pass = os.environ.get("DB_PASS")
-    db_name = os.environ.get("DB_NAME")
+    db_name = os.environ.get("DB_NAME_DEV")
     instance_connection_name = os.environ.get("INSTANCE_CONNECTION_NAME")
     engine = sqlalchemy.create_engine(
         sqlalchemy.engine.url.URL.create(
