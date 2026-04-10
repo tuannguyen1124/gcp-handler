@@ -28,7 +28,7 @@ engine = connect_db()
 def generate_gr():
     expected_secret = os.environ.get("APPSHEET_SECRET")
     client_secret = request.headers.get("X-Custom-Auth")
-
+    
     if not client_secret or client_secret != expected_secret:
         return jsonify({"error": "Unauthorized"}), 403
     
