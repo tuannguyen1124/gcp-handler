@@ -24,7 +24,7 @@ steps:
       - "--set-env-vars"
       - "INSTANCE_CONNECTION_NAME=stoked-reality-484408-i7:asia-southeast1:dewoo-root"
       - "--set-secrets"
-      - "DB_PASS=DB_PASS:latest,DB_USER=DB_USER:latest,DB_NAME=DB_NAME_DEV:latest,APPSHEET_SECRET=APPSHEET_SECRET_ACCESS_KEY:latest,WAREHOUSE_MODULE_SECRET_KEY=WAREHOUSE_MODULE_SECRET_KEY:latest"
+      - "DB_PASS=DB_PASS:latest,DB_USER=DB_USER:latest,DB_NAME_DEV=DB_NAME_DEV:latest,APPSHEET_SECRET=APPSHEET_SECRET_ACCESS_KEY:latest,WAREHOUSE_MODULE_SECRET_KEY=WAREHOUSE_MODULE_SECRET_KEY:latest"
       - "--allow-unauthenticated"
       - "--quiet"
 
